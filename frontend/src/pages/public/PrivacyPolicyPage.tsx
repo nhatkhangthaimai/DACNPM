@@ -1,6 +1,6 @@
 import React from 'react';
 import { NavLink } from 'react-router-dom';
-import { Sparkles, Shield, ArrowLeft, CheckCircle2, Lock, Eye, Trash2, FileText } from 'lucide-react';
+import { Sparkles, Shield, ArrowLeft, Lock, Eye, Trash2, FileText } from 'lucide-react';
 import { Button } from '../../components/ui/Button';
 
 export const PrivacyPolicyPage: React.FC = () => {

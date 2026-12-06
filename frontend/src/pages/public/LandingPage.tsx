@@ -6,21 +6,14 @@ import { Job } from '../../types';
 import { Button } from '../../components/ui/Button';
 import { JobCard } from '../../components/ui/JobCard';
 import { MatchScoreRing } from '../../components/ui/MatchScoreRing';
-import { SkillBadge } from '../../components/ui/SkillBadge';
 import {
   Sparkles,
   ArrowRight,
-  ShieldCheck,
   Zap,
   Target,
-  FileSearch,
   Cpu,
   TrendingUp,
-  CheckCircle2,
-  Users,
-  Building2,
-  Layers,
-  ChevronRight
+  Building2
 } from 'lucide-react';
 
 export const LandingPage: React.FC = () => {

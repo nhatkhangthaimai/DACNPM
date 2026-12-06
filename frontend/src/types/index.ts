@@ -8,6 +8,8 @@ export interface User {
   role: UserRole;
   isActive: boolean;
   isVerified: boolean;
+  companyId?: string;
+  companyName?: string;
   createdAt: string;
 }
 
@@ -35,6 +37,8 @@ export interface Company {
   address: string;
   description: string;
   status: 'pending' | 'approved' | 'rejected';
+  verificationStatus?: 'unverified' | 'pending_verification' | 'verified' | 'rejected';
+  taxId?: string;
 }
 
 export type JobType = 'full_time' | 'part_time' | 'remote' | 'hybrid' | 'internship';
@@ -148,5 +152,58 @@ export interface Application {
   internalNotes?: string;
   matchScore?: number;
   matchBreakdown?: MatchScoreBreakdown;
+  createdAt: string;
+}
+
+export interface InAppNotification {
+  id: string;
+  userId: string;
+  title: string;
+  message: string;
+  type: string;
+  link?: string;
+  isRead: boolean;
+  createdAt: string;
+}
+
+export interface AdminStats {
+  totalUsers: number;
+  candidateCount: number;
+  recruiterCount: number;
+  totalCompanies: number;
+  verifiedCompanies: number;
+  totalJobs: number;
+  publishedJobs: number;
+  pendingJobs: number;
+  totalCvs: number;
+  completedCvs: number;
+  cvSuccessRate: number;
+  totalMatches: number;
+  totalApplications: number;
+  pendingReports: number;
+}
+
+export interface AuditLogItem {
+  id: string;
+  action: string;
+  userId?: string;
+  userEmail: string;
+  targetType?: string;
+  targetId?: string;
+  details: Record<string, any>;
+  ipAddress: string;
+  createdAt: string;
+}
+
+export interface JobReportItem {
+  id: string;
+  jobId: string;
+  jobTitle: string;
+  companyName: string;
+  reporterId?: string;
+  reason: string;
+  details?: string;
+  status: string;
+  actionTaken?: string;
   createdAt: string;
 }

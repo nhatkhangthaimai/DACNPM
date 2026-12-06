@@ -1,40 +1,46 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { apiService } from '../../services/api';
 import { Company } from '../../types';
+import { useAuth } from '../../context/AuthContext';
+import { useInvalidateQueries } from '../../hooks/useQueries';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Button } from '../../components/ui/Button';
-import { Building2, Globe, MapPin, Users, CheckCircle2, Image as ImageIcon, Camera, Loader2 } from 'lucide-react';
+import { Building2, CheckCircle2, Image as ImageIcon, Camera, Loader2 } from 'lucide-react';
 
 export const CompanyProfilePage: React.FC = () => {
+  const { user, isDemoMode } = useAuth();
+  const { invalidateJobs } = useInvalidateQueries();
   const [company, setCompany] = useState<Company | null>(null);
-  const [name, setName] = useState('VNG Corporation');
-  const [website, setWebsite] = useState('https://vng.com.vn');
-  const [industry, setIndustry] = useState('Technology & Gaming');
-  const [companySize, setCompanySize] = useState('1000+ nhân viên');
-  const [address, setAddress] = useState('Z06 Đường số 13, Tân Thuận Đông, Quận 7, TP.HCM');
-  const [description, setDescription] = useState('Kỳ lân công nghệ đầu tiên tại Việt Nam, tiên phong trong mảng game trực tuyến, thanh toán số ZaloPay và nền tảng AI.');
+  const [name, setName] = useState('');
+  const [website, setWebsite] = useState('');
+  const [industry, setIndustry] = useState('');
+  const [companySize, setCompanySize] = useState('');
+  const [address, setAddress] = useState('');
+  const [description, setDescription] = useState('');
   const [logoUrl, setLogoUrl] = useState<string>('');
   const [isUploadingLogo, setIsUploadingLogo] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
   const [logoError, setLogoError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
   const logoInputRef = useRef<HTMLInputElement>(null);
   const logoCameraRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    apiService.getCompanies().then(comps => {
-      if (comps.length > 0) {
-        setCompany(comps[0]);
-        setName(comps[0].name);
-        setWebsite(comps[0].website || '');
-        setIndustry(comps[0].industry);
-        setCompanySize(comps[0].companySize);
-        setAddress(comps[0].address);
-        setDescription(comps[0].description);
-        setLogoUrl(comps[0].logoUrl || '');
+    apiService.getMyCompany().then((comp) => {
+      if (comp) {
+        setCompany(comp);
+        setName(comp.name);
+        setWebsite(comp.website || '');
+        setIndustry(comp.industry);
+        setCompanySize(comp.companySize);
+        setAddress(comp.address);
+        setDescription(comp.description);
+        setLogoUrl(comp.logoUrl || '');
       }
     });
-  }, []);
+  }, [user?.id]);
 
   const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!e.target.files || e.target.files.length === 0) return;
@@ -62,10 +68,30 @@ export const CompanyProfilePage: React.FC = () => {
     }
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSaved(true);
-    setTimeout(() => setSaved(false), 2000);
+    setSaveError(null);
+    setIsSaving(true);
+    try {
+      if (company && !isDemoMode) {
+        const updated = await apiService.updateCompany(company.id, {
+          name,
+          website,
+          industry,
+          companySize,
+          address,
+          description,
+        });
+        setCompany(updated);
+        invalidateJobs();
+      }
+      setSaved(true);
+      setTimeout(() => setSaved(false), 2500);
+    } catch (err: any) {
+      setSaveError(err?.response?.data?.detail || 'Không thể lưu thông tin doanh nghiệp.');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -93,6 +119,11 @@ export const CompanyProfilePage: React.FC = () => {
       />
 
       <form onSubmit={handleSave} className="bg-white p-6 sm:p-8 rounded-3xl border border-slate-200/80 shadow-sm space-y-6">
+        {saveError && (
+          <div className="p-3.5 rounded-2xl bg-rose-50 text-rose-700 text-xs border border-rose-200">
+            {saveError}
+          </div>
+        )}
         {saved && (
           <div className="flex items-center gap-2 p-4 rounded-2xl bg-emerald-50 text-emerald-800 text-sm border border-emerald-200">
             <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
@@ -233,7 +264,7 @@ export const CompanyProfilePage: React.FC = () => {
         </div>
 
         <div className="pt-6 border-t border-slate-100 flex justify-end">
-          <Button type="submit" variant="primary">
+          <Button type="submit" variant="primary" isLoading={isSaving}>
             Lưu thay đổi hồ sơ doanh nghiệp
           </Button>
         </div>

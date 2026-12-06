@@ -1,13 +1,8 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useEffect, useState } from 'react';
 import axios from 'axios';
+import { API_BASE_URL } from '../services/api';
 import { User, UserRole } from '../types';
 
-const rawApiUrl = (import.meta.env.VITE_API_URL || '').trim();
-const API_BASE_URL = (rawApiUrl && rawApiUrl.startsWith('https://'))
-  ? (rawApiUrl.endsWith('/api/v1') ? rawApiUrl : `${rawApiUrl.replace(/\/+$/, '')}/api/v1`)
-  : '/api/v1';
-
-// Demo mode is enabled by default to allow exploring Candidate, Recruiter, and Admin personas
 export const IS_DEMO_ALLOWED = import.meta.env.VITE_ENABLE_DEMO_MODE !== 'false';
 
 interface AuthContextType {
@@ -20,10 +15,23 @@ interface AuthContextType {
   authError: string | null;
   clearAuthError: () => void;
   login: (email: string, password: string, selectedRole?: UserRole) => Promise<boolean>;
-  registerCandidate: (data: { email: string; fullName: string; phone?: string; title?: string; password?: string }) => Promise<boolean>;
-  registerRecruiter: (data: { email: string; fullName: string; companyName: string; phone?: string; password?: string }) => Promise<boolean>;
+  registerCandidate: (data: {
+    email: string;
+    fullName: string;
+    phone?: string;
+    title?: string;
+    password?: string;
+  }) => Promise<boolean>;
+  registerRecruiter: (data: {
+    email: string;
+    fullName: string;
+    companyName: string;
+    phone?: string;
+    password?: string;
+  }) => Promise<boolean>;
   forgotPassword: (email: string) => Promise<{ success: boolean; message: string }>;
   resetPassword: (token: string, newPassword: string) => Promise<{ success: boolean; message: string }>;
+  updateCurrentUser: (patch: Partial<User>) => void;
   logout: () => void;
   switchDemoRole: (role: UserRole) => void;
 }
@@ -58,16 +66,16 @@ export const DEMO_USERS: Record<UserRole, User> = {
     isActive: true,
     isVerified: true,
     createdAt: '2026-10-01T00:00:00Z',
-  }
+  },
 };
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(() => {
-    const token = localStorage.getItem('hiresense_token');
+    const savedToken = localStorage.getItem('hiresense_token');
     const saved = localStorage.getItem('hiresense_user');
-    if (token && saved) {
+    if (savedToken && saved) {
       try {
         return JSON.parse(saved);
       } catch {
@@ -77,20 +85,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return null;
   });
 
-  const [token, setToken] = useState<string | null>(() => {
-    return localStorage.getItem('hiresense_token') || null;
-  });
+  const [token, setToken] = useState<string | null>(() => localStorage.getItem('hiresense_token') || null);
 
   const [isDemoMode, setIsDemoMode] = useState<boolean>(() => {
     const saved = localStorage.getItem('hiresense_demo_mode');
-    if (saved !== null) {
-      return saved === 'true';
-    }
-    return IS_DEMO_ALLOWED;
+    return saved !== null ? saved === 'true' : false;
   });
 
   const [authError, setAuthError] = useState<string | null>(null);
-
   const clearAuthError = () => setAuthError(null);
 
   useEffect(() => {
@@ -117,11 +119,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setAuthError(null);
     const cleanEmail = email.trim().toLowerCase();
     try {
-      // 1. Authenticate with backend FastAPI
-      const res = await axios.post(`${API_BASE_URL}/auth/login`, {
-        email: cleanEmail,
-        password,
-      }, { timeout: 8000 });
+      const res = await axios.post(
+        `${API_BASE_URL}/auth/login`,
+        { email: cleanEmail, password },
+        { timeout: 8000 }
+      );
 
       if (res.data && res.data.access_token) {
         const data = res.data;
@@ -140,13 +142,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return true;
       }
     } catch (err: any) {
-      const detail = err.response?.data?.detail || err.message || 'Email hoặc mật khẩu không chính xác.';
-      // 2. Demo fallback: If demo mode allowed, match persona and log in smoothly
-      if (IS_DEMO_ALLOWED) {
-        const roleToUse: UserRole = selectedRole || (
-          cleanEmail.includes('admin') ? 'admin' :
-          (cleanEmail.includes('vng') || cleanEmail.includes('recruiter') || cleanEmail.includes('hr')) ? 'recruiter' : 'candidate'
-        );
+      // Only fall back to Demo mode when backend is unreachable (no HTTP response),
+      // NEVER bypass explicit 401/403 authentication rejections from the server!
+      if (!err.response && IS_DEMO_ALLOWED) {
+        const roleToUse: UserRole =
+          selectedRole ||
+          (cleanEmail.includes('admin')
+            ? 'admin'
+            : cleanEmail.includes('vng') || cleanEmail.includes('recruiter') || cleanEmail.includes('hr')
+            ? 'recruiter'
+            : 'candidate');
         const targetUser = DEMO_USERS[roleToUse] || DEMO_USERS.candidate;
         const loggedUser: User = {
           ...targetUser,
@@ -157,7 +162,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setIsDemoMode(true);
         return true;
       }
-      setAuthError(detail);
+      const detail = err.response?.data?.detail || err.message || 'Email hoặc mật khẩu không chính xác.';
+      setAuthError(typeof detail === 'string' ? detail : 'Email hoặc mật khẩu không chính xác.');
       return false;
     }
 
@@ -165,16 +171,26 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return false;
   };
 
-  const registerCandidate = async (data: { email: string; fullName: string; phone?: string; title?: string; password?: string }): Promise<boolean> => {
+  const registerCandidate = async (data: {
+    email: string;
+    fullName: string;
+    phone?: string;
+    title?: string;
+    password?: string;
+  }): Promise<boolean> => {
     setAuthError(null);
     try {
-      const res = await axios.post(`${API_BASE_URL}/auth/register/candidate`, {
-        email: data.email,
-        password: data.password || 'password123',
-        full_name: data.fullName,
-        phone: data.phone,
-        title: data.title,
-      }, { timeout: 8000 });
+      const res = await axios.post(
+        `${API_BASE_URL}/auth/register/candidate`,
+        {
+          email: data.email.trim(),
+          password: data.password || 'password123',
+          full_name: data.fullName.trim(),
+          phone: data.phone?.trim() || null,
+          title: data.title?.trim() || null,
+        },
+        { timeout: 8000 }
+      );
 
       if (res.data && res.data.access_token) {
         const ret = res.data;
@@ -195,22 +211,32 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     } catch (err: any) {
       const detail = err.response?.data?.detail || err.message || 'Đăng ký tài khoản ứng viên thất bại.';
-      setAuthError(detail);
+      setAuthError(typeof detail === 'string' ? detail : 'Đăng ký tài khoản ứng viên thất bại.');
       return false;
     }
     return false;
   };
 
-  const registerRecruiter = async (data: { email: string; fullName: string; companyName: string; phone?: string; password?: string }): Promise<boolean> => {
+  const registerRecruiter = async (data: {
+    email: string;
+    fullName: string;
+    companyName: string;
+    phone?: string;
+    password?: string;
+  }): Promise<boolean> => {
     setAuthError(null);
     try {
-      const res = await axios.post(`${API_BASE_URL}/auth/register/recruiter`, {
-        email: data.email,
-        password: data.password || 'password123',
-        full_name: data.fullName,
-        company_name: data.companyName,
-        phone: data.phone,
-      }, { timeout: 8000 });
+      const res = await axios.post(
+        `${API_BASE_URL}/auth/register/recruiter`,
+        {
+          email: data.email.trim(),
+          password: data.password || 'password123',
+          full_name: data.fullName.trim(),
+          company_name: data.companyName.trim(),
+          phone: data.phone?.trim() || null,
+        },
+        { timeout: 8000 }
+      );
 
       if (res.data && res.data.access_token) {
         const ret = res.data;
@@ -231,7 +257,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     } catch (err: any) {
       const detail = err.response?.data?.detail || err.message || 'Đăng ký tài khoản nhà tuyển dụng thất bại.';
-      setAuthError(detail);
+      setAuthError(typeof detail === 'string' ? detail : 'Đăng ký tài khoản nhà tuyển dụng thất bại.');
       return false;
     }
     return false;
@@ -248,19 +274,30 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const resetPassword = async (resetToken: string, newPassword: string): Promise<{ success: boolean; message: string }> => {
     try {
-      const res = await axios.post(`${API_BASE_URL}/auth/reset-password`, { token: resetToken, new_password: newPassword });
+      const res = await axios.post(`${API_BASE_URL}/auth/reset-password`, {
+        token: resetToken,
+        new_password: newPassword,
+      });
       return { success: true, message: res.data?.message || 'Mật khẩu đã được cập nhật thành công.' };
     } catch (err: any) {
       return { success: false, message: err.response?.data?.detail || 'Mã xác nhận không hợp lệ hoặc đã hết hạn.' };
     }
   };
 
+  const updateCurrentUser = (patch: Partial<User>) => {
+    setUser((prev) => (prev ? { ...prev, ...patch } : prev));
+  };
+
   const logout = () => {
     try {
-      if (token) {
-        axios.post(`${API_BASE_URL}/auth/logout`, {}, {
-          headers: { Authorization: `Bearer ${token}` }
-        }).catch(() => {});
+      if (token && !token.startsWith('jwt_')) {
+        axios
+          .post(
+            `${API_BASE_URL}/auth/logout`,
+            {},
+            { headers: { Authorization: `Bearer ${token}` } }
+          )
+          .catch(() => {});
       }
     } finally {
       setUser(null);
@@ -273,9 +310,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const switchDemoRole = (role: UserRole) => {
-    const nextUser = DEMO_USERS[role] || DEMO_USERS.candidate;
-    const demoToken = `jwt_${role}_${Date.now()}`;
+  const switchDemoRole = (nextRole: UserRole) => {
+    const nextUser = DEMO_USERS[nextRole] || DEMO_USERS.candidate;
+    const demoToken = `jwt_${nextRole}_${Date.now()}`;
     setUser(nextUser);
     setToken(demoToken);
     setIsDemoMode(true);
@@ -300,6 +337,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         registerRecruiter,
         forgotPassword,
         resetPassword,
+        updateCurrentUser,
         logout,
         switchDemoRole,
       }}

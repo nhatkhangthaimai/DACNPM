@@ -1,7 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { Bell, CheckCircle, Menu, Plus, Sparkles } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { Menu, Bell, Sparkles, Plus, CheckCircle, Search } from 'lucide-react';
+import { useInvalidateQueries, useNotifications } from '../../hooks/useQueries';
+import { apiService } from '../../services/api';
 import { Button } from '../ui/Button';
 
 interface TopNavbarProps {
@@ -12,23 +14,36 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({ onToggleSidebar }) => {
   const { user, role } = useAuth();
   const navigate = useNavigate();
   const [showNotifications, setShowNotifications] = useState(false);
+  const dropdownRef = useRef<HTMLDivElement>(null);
 
-  const notifications = [
-    {
-      id: 1,
-      title: 'Phân tích CV hoàn tất',
-      message: 'Hồ sơ của bạn đạt 92% phù hợp với vị trí Senior AI Engineer tại VNG.',
-      time: '10 phút trước',
-      unread: true,
-    },
-    {
-      id: 2,
-      title: 'Tin tuyển dụng mới phù hợp',
-      message: 'FPT Software vừa đăng tin Full-Stack Developer có 5 kỹ năng trùng khớp.',
-      time: '1 giờ trước',
-      unread: false,
-    },
-  ];
+  const { data: notifications = [] } = useNotifications(user?.id);
+  const { invalidateNotifications } = useInvalidateQueries();
+
+  const unreadCount = notifications.filter((n) => !n.isRead).length;
+
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
+        setShowNotifications(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  const handleMarkAllRead = async () => {
+    await apiService.markAllNotificationsRead();
+    invalidateNotifications();
+  };
+
+  const handleNotificationClick = async (notifId: string, link?: string) => {
+    await apiService.markNotificationRead(notifId);
+    invalidateNotifications();
+    setShowNotifications(false);
+    if (link) {
+      navigate(link);
+    }
+  };
 
   return (
     <header className="sticky top-0 z-30 bg-white/90 backdrop-blur-md border-b border-slate-200/80 px-4 sm:px-8 py-3.5 flex items-center justify-between">
@@ -50,39 +65,70 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({ onToggleSidebar }) => {
 
       {/* Right: AI Engine status, Notifications, Role-based action */}
       <div className="flex items-center gap-3 sm:gap-4">
-        {/* AI System Badge */}
         <div className="hidden md:inline-flex items-center gap-2 px-3 py-1 rounded-full bg-signal-offwhite border border-slate-200 text-xs text-signal-navy">
           <span className="w-2 h-2 rounded-full bg-signal-lime animate-pulse" />
-          <span className="font-mono text-[11px] text-signal-slate">LLM:</span>
-          <span className="font-semibold">Gemini 1.5 + pgvector</span>
+          <span className="font-mono text-[11px] text-signal-slate">AI:</span>
+          <span className="font-semibold">Gemini + pgvector</span>
         </div>
 
         {/* Notification Bell */}
-        <div className="relative">
+        <div className="relative" ref={dropdownRef}>
           <button
             onClick={() => setShowNotifications(!showNotifications)}
             className="p-2.5 rounded-full text-signal-navy hover:bg-slate-100 transition-colors relative"
+            aria-label="Thông báo"
           >
             <Bell className="w-5 h-5" />
-            <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-signal-coral rounded-full ring-2 ring-white" />
+            {unreadCount > 0 && (
+              <span className="absolute top-1.5 right-1.5 min-w-[16px] h-4 px-1 bg-signal-coral text-white text-[10px] font-bold rounded-full flex items-center justify-center ring-2 ring-white">
+                {unreadCount > 9 ? '9+' : unreadCount}
+              </span>
+            )}
           </button>
 
           {showNotifications && (
             <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white rounded-2xl shadow-xl border border-slate-100 p-4 z-50">
               <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-3">
-                <span className="font-heading font-bold text-sm text-signal-navy">Thông báo hệ thống</span>
-                <span className="text-xs text-signal-slate cursor-pointer hover:text-signal-navy">Đánh dấu đã đọc</span>
+                <span className="font-heading font-bold text-sm text-signal-navy">
+                  Thông báo ({unreadCount} chưa đọc)
+                </span>
+                {unreadCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleMarkAllRead}
+                    className="text-xs text-signal-navy font-semibold hover:underline"
+                  >
+                    Đánh dấu đã đọc
+                  </button>
+                )}
               </div>
-              <div className="space-y-3">
-                {notifications.map((n) => (
-                  <div key={n.id} className="p-3 rounded-xl bg-signal-offwhite border border-slate-100 text-xs space-y-1">
-                    <div className="flex items-center justify-between font-semibold text-signal-navy">
-                      <span>{n.title}</span>
-                      <span className="text-[10px] text-slate-400 font-normal">{n.time}</span>
-                    </div>
-                    <p className="text-slate-600 leading-relaxed">{n.message}</p>
-                  </div>
-                ))}
+              <div className="space-y-2.5 max-h-80 overflow-y-auto">
+                {notifications.length > 0 ? (
+                  notifications.slice(0, 10).map((n) => (
+                    <button
+                      key={n.id}
+                      type="button"
+                      onClick={() => handleNotificationClick(n.id, n.link)}
+                      className={`w-full text-left p-3 rounded-xl border text-xs space-y-1 transition-colors ${
+                        n.isRead
+                          ? 'bg-signal-offwhite/60 border-slate-100 opacity-80'
+                          : 'bg-signal-lime/10 border-signal-lime/40 hover:bg-signal-lime/20'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between font-semibold text-signal-navy gap-2">
+                        <span className="truncate">{n.title}</span>
+                        <span className="text-[10px] text-slate-400 font-normal shrink-0">
+                          {new Date(n.createdAt).toLocaleDateString('vi-VN')}
+                        </span>
+                      </div>
+                      <p className="text-slate-600 leading-relaxed">{n.message}</p>
+                    </button>
+                  ))
+                ) : (
+                  <p className="text-xs text-slate-400 text-center py-6">
+                    Chưa có thông báo mới nào.
+                  </p>
+                )}
               </div>
             </div>
           )}

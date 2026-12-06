@@ -2,13 +2,15 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiService } from '../../services/api';
 import { Job } from '../../types';
+import { useInvalidateQueries } from '../../hooks/useQueries';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Button } from '../../components/ui/Button';
 import { StatusBadge } from '../../components/ui/SkillBadge';
-import { Plus, Briefcase, Eye, ToggleLeft, ToggleRight, Search, Users } from 'lucide-react';
+import { Plus, Search, Users } from 'lucide-react';
 
 export const JobManagement: React.FC = () => {
   const navigate = useNavigate();
+  const { invalidateJobs } = useInvalidateQueries();
   const [jobs, setJobs] = useState<Job[]>([]);
   const [filterStatus, setFilterStatus] = useState<string>('all');
   const [search, setSearch] = useState('');
@@ -24,6 +26,7 @@ export const JobManagement: React.FC = () => {
   const handleToggleStatus = async (job: Job) => {
     const nextStatus = job.status === 'published' ? 'closed' : 'published';
     await apiService.updateJobStatus(job.id, nextStatus);
+    invalidateJobs();
     loadJobs();
   };
 

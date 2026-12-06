@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { apiService } from '../../services/api';
 import { CV } from '../../types';
 import { useAuth } from '../../context/AuthContext';
+import { useInvalidateQueries } from '../../hooks/useQueries';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { FileUploadZone } from '../../components/ui/FileUploadZone';
 import { Button } from '../../components/ui/Button';
@@ -15,15 +16,13 @@ import {
   GraduationCap,
   Briefcase,
   CheckCircle2,
-  Calendar,
-  Award,
-  Globe,
   Edit3,
   Image as ImageIcon
 } from 'lucide-react';
 
 export const CVManagement: React.FC = () => {
   const { user } = useAuth();
+  const { invalidateCVs } = useInvalidateQueries();
   const [cvs, setCvs] = useState<CV[]>([]);
   const [isUploading, setIsUploading] = useState(false);
   const [selectedCVForReview, setSelectedCVForReview] = useState<CV | null>(null);
@@ -81,16 +80,21 @@ export const CVManagement: React.FC = () => {
     setIsSavingEdit(true);
     setSaveSuccessMsg(null);
     try {
-      const updated = await apiService.updateCVParsedData(selectedCVForReview.id, {
-        full_name: editForm.fullName.trim(),
-        email: editForm.email.trim(),
-        phone: editForm.phone.trim(),
-        summary: editForm.summary.trim(),
-        hard_skills: editForm.hardSkills.split(',').map(s => s.trim()).filter(Boolean),
-        soft_skills: editForm.softSkills.split(',').map(s => s.trim()).filter(Boolean),
-      });
+      const updated = await apiService.updateCVParsedData(
+        selectedCVForReview.id,
+        {
+          full_name: editForm.fullName.trim(),
+          email: editForm.email.trim(),
+          phone: editForm.phone.trim(),
+          summary: editForm.summary.trim(),
+          hard_skills: editForm.hardSkills.split(',').map(s => s.trim()).filter(Boolean),
+          soft_skills: editForm.softSkills.split(',').map(s => s.trim()).filter(Boolean),
+        },
+        user?.id
+      );
       setCvs(prev => prev.map(c => c.id === updated.id ? updated : c));
       setSelectedCVForReview(updated);
+      invalidateCVs(user?.id);
       setIsEditingData(false);
       setSaveSuccessMsg('Dữ liệu CV đã được cập nhật và xác thực thành công!');
       setTimeout(() => setSaveSuccessMsg(null), 4000);
@@ -103,19 +107,26 @@ export const CVManagement: React.FC = () => {
 
   const [isDeleting, setIsDeleting] = useState(false);
 
-  useEffect(() => {
-    loadCVs();
-  }, []);
-
   const loadCVs = () => {
-    apiService.getCandidateCVs(user?.id || 'user-cand-1').then(setCvs);
+    if (user?.id) {
+      apiService.getCandidateCVs(user.id).then(setCvs);
+    } else {
+      setCvs([]);
+    }
   };
 
+  useEffect(() => {
+    loadCVs();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id]);
+
   const handleUpload = async (file: File) => {
+    if (!user?.id) return;
     setIsUploading(true);
     try {
-      const newCv = await apiService.uploadAndAnalyzeCV(file, user?.id || 'user-cand-1');
-      setCvs(prev => [newCv, ...prev]);
+      const newCv = await apiService.uploadAndAnalyzeCV(file, user.id);
+      setCvs(prev => [newCv, ...prev.map(c => newCv.isPrimary ? { ...c, isPrimary: false } : c)]);
+      invalidateCVs(user.id);
       openReviewModal(newCv);
     } finally {
       setIsUploading(false);
@@ -128,7 +139,8 @@ export const CVManagement: React.FC = () => {
     const targetId = cvToDelete.id;
     setCvs(prev => prev.filter(c => c.id !== targetId));
     try {
-      await apiService.deleteCV(targetId);
+      await apiService.deleteCV(targetId, user?.id);
+      invalidateCVs(user?.id);
     } catch (err) {
       console.error('Lỗi khi xóa CV:', err);
     } finally {
@@ -141,7 +153,8 @@ export const CVManagement: React.FC = () => {
   const handleSetPrimary = async (id: string) => {
     setCvs(prev => prev.map(c => ({ ...c, isPrimary: c.id === id })));
     try {
-      await apiService.setPrimaryCV(id);
+      await apiService.setPrimaryCV(id, user?.id);
+      invalidateCVs(user?.id);
     } catch (err) {
       console.error('Lỗi khi đặt CV chính:', err);
     }

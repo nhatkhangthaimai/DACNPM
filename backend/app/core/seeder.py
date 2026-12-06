@@ -5,7 +5,7 @@ Ensures all 15 Companies, 15 Recruiters, 50 Multi-Industry Jobs, and 30 Candidat
 """
 
 import logging
-from typing import Dict, Any, List
+from typing import Dict
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload

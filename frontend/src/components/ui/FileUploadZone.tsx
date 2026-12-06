@@ -1,14 +1,13 @@
 import React, { useState, useRef } from 'react';
-import { 
-  UploadCloud, 
-  FileText, 
-  AlertCircle, 
-  Loader2, 
-  Image as ImageIcon, 
-  Camera, 
-  FolderOpen, 
-  X,
-  CheckCircle2
+import {
+  UploadCloud,
+  FileText,
+  AlertCircle,
+  Loader2,
+  Image as ImageIcon,
+  Camera,
+  FolderOpen,
+  X
 } from 'lucide-react';
 
 interface FileUploadZoneProps {

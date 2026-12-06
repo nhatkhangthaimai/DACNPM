@@ -2,11 +2,11 @@ import React, { useState } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { Button } from '../../components/ui/Button';
-import { Sparkles, Mail, Lock, User, Building2, Phone, Globe, ArrowRight } from 'lucide-react';
+import { Sparkles, Mail, Lock, User, Building2, Phone, ArrowRight, AlertCircle } from 'lucide-react';
 
 export const RegisterRecruiterPage: React.FC = () => {
   const navigate = useNavigate();
-  const { registerRecruiter } = useAuth();
+  const { registerRecruiter, authError, clearAuthError } = useAuth();
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [companyName, setCompanyName] = useState('');
@@ -16,8 +16,9 @@ export const RegisterRecruiterPage: React.FC = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    clearAuthError();
     setIsLoading(true);
-    await registerRecruiter({
+    const ok = await registerRecruiter({
       fullName,
       email,
       companyName,
@@ -25,7 +26,9 @@ export const RegisterRecruiterPage: React.FC = () => {
       password,
     });
     setIsLoading(false);
-    navigate('/recruiter/dashboard');
+    if (ok) {
+      navigate('/recruiter/dashboard');
+    }
   };
 
   return (
@@ -47,6 +50,12 @@ export const RegisterRecruiterPage: React.FC = () => {
 
       <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-lg">
         <div className="bg-white py-8 px-6 shadow-sm rounded-3xl border border-slate-200 sm:px-10">
+          {authError && (
+            <div className="mb-4 p-3.5 bg-signal-coral/10 border border-signal-coral/30 rounded-2xl flex items-center gap-2.5 text-signal-coral text-xs">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{authError}</span>
+            </div>
+          )}
           <form className="space-y-4" onSubmit={handleSubmit}>
             <div>
               <label className="block text-xs font-semibold uppercase text-signal-slate mb-1">
@@ -126,9 +135,10 @@ export const RegisterRecruiterPage: React.FC = () => {
                 <input
                   type="password"
                   required
+                  minLength={6}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
+                  placeholder="Tối thiểu 6 ký tự"
                   className="w-full pl-11 pr-4 py-2.5 text-sm bg-signal-offwhite border border-slate-200 rounded-xl focus:outline-none focus:border-signal-navy focus:bg-white"
                 />
               </div>

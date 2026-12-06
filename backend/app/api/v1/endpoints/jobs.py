@@ -1,26 +1,28 @@
 import re
-import uuid
-from typing import List, Optional, Dict, Any
-from fastapi import APIRouter, Depends, HTTPException, Query, status, Request
+import time
+from functools import lru_cache
+from typing import Any, Dict, List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
 
-from app.core.database import get_db
-from app.core.security import get_current_user_payload
-from app.core.audit import log_audit_event
-from app.core.scam_detector import analyze_job_scam_risk
-from app.models.entities import Job, JobSkill, Skill, JobStatus, Company, CompanyMember, JobReport
-from app.schemas.all_schemas import JobCreate, JobUpdate, JobResponse, GenericMessageResponse
-import time
-from functools import lru_cache
 from app.ai.pipeline import COMMON_MULTI_INDUSTRY_SKILLS, normalize_skill
+from app.core.audit import log_audit_event
+from app.core.database import get_db
+from app.core.scam_detector import analyze_job_scam_risk
+from app.core.security import get_current_user_payload
+from app.models.entities import Company, CompanyMember, Job, JobReport, JobSkill, JobStatus, MatchResult, Skill
+from app.schemas.all_schemas import GenericMessageResponse, JobCreate, JobResponse, JobUpdate
 
 # Pre-compile regexes once for high-throughput job listing
 _COMPILED_SKILLS = [
     (s, s.lower(), re.compile(r'(?:\b|\s|^)' + re.escape(s.lower()) + r'(?:\b|\s|$|[,\.\:\;\(\)])'))
     for s in COMMON_MULTI_INDUSTRY_SKILLS
 ]
+
 
 @lru_cache(maxsize=1000)
 def extract_job_skills(title: str, requirements: str, description: str):
@@ -48,10 +50,84 @@ _JOBS_CACHE: Dict[str, Any] = {}
 _JOBS_CACHE_TIMESTAMP = 0.0
 _JOBS_CACHE_TTL = 30.0  # seconds
 
+
 def invalidate_jobs_cache():
     global _JOBS_CACHE, _JOBS_CACHE_TIMESTAMP
     _JOBS_CACHE.clear()
     _JOBS_CACHE_TIMESTAMP = 0.0
+
+
+def _build_job_response(
+    job: Job,
+    override_required: Optional[List[str]] = None,
+    override_preferred: Optional[List[str]] = None,
+) -> JobResponse:
+    """Serialize a Job ORM instance into JobResponse consistently."""
+    if override_required is not None or override_preferred is not None:
+        r_skills = override_required or []
+        p_skills = override_preferred or []
+    else:
+        r_skills = []
+        p_skills = []
+        if job.job_skills:
+            for js in job.job_skills:
+                if js.skill:
+                    if js.is_required:
+                        r_skills.append(js.skill.name)
+                    else:
+                        p_skills.append(js.skill.name)
+        if not r_skills and not p_skills:
+            r_skills, p_skills = extract_job_skills(job.title, job.requirements, job.description)
+
+    return JobResponse(
+        id=job.id,
+        company_id=job.company_id,
+        company_name=job.company.name if job.company else "Đối tác",
+        company_logo=job.company.logo_url if job.company else None,
+        title=job.title,
+        description=job.description,
+        requirements=job.requirements,
+        benefits=job.benefits,
+        job_type=job.job_type,
+        location=job.location,
+        salary_min=job.salary_min,
+        salary_max=job.salary_max,
+        currency=job.currency,
+        experience_level=job.experience_level,
+        status=job.status,
+        required_skills=r_skills,
+        preferred_skills=p_skills,
+        created_at=job.created_at,
+    )
+
+
+async def _upsert_job_skills(
+    db: AsyncSession,
+    job_id: str,
+    required_skills: List[str],
+    preferred_skills: List[str],
+) -> None:
+    """Sync JobSkill associations for a job, normalizing skill names against dictionary."""
+    for is_req, weight, skill_list in [
+        (True, 1.0, required_skills or []),
+        (False, 0.5, preferred_skills or []),
+    ]:
+        for skill_name in skill_list:
+            clean_name = skill_name.strip()
+            if not clean_name:
+                continue
+            norm = normalize_skill(clean_name)
+            s_res = await db.execute(select(Skill).where(Skill.normalized_name == norm))
+            skill_obj = s_res.scalars().first()
+            if not skill_obj:
+                # Also check case-insensitive exact name to avoid unique constraint violation
+                by_name = await db.execute(select(Skill).where(Skill.name == clean_name))
+                skill_obj = by_name.scalars().first()
+            if not skill_obj:
+                skill_obj = Skill(name=clean_name, normalized_name=norm or clean_name.lower(), category="hard")
+                db.add(skill_obj)
+                await db.flush()
+            db.add(JobSkill(job_id=job_id, skill_id=skill_obj.id, is_required=is_req, importance_weight=weight))
 
 
 router = APIRouter()
@@ -88,7 +164,6 @@ async def get_jobs(
     if status_filter and status_filter != "all":
         query = query.where(Job.status == status_filter)
     elif not status_filter:
-        # Default public view shows published jobs
         query = query.where(Job.status == JobStatus.PUBLISHED)
 
     if company_id:
@@ -115,12 +190,11 @@ async def get_jobs(
     if search:
         search_pattern = f"%{search}%"
         query = query.where(
-            Job.title.ilike(search_pattern) | 
+            Job.title.ilike(search_pattern) |
             Job.description.ilike(search_pattern) |
             Job.requirements.ilike(search_pattern)
         )
 
-    # Sorting
     if sort_by == "salary_desc":
         query = query.order_by(Job.salary_max.desc().nullslast(), Job.created_at.desc())
     elif sort_by == "salary_asc":
@@ -134,41 +208,7 @@ async def get_jobs(
     result = await db.execute(query)
     jobs = result.scalars().all()
 
-    response = []
-    for j in jobs:
-        # Check if structured skills are attached
-        r_skills = []
-        p_skills = []
-        if j.job_skills:
-            for js in j.job_skills:
-                if js.skill:
-                    if js.is_required:
-                        r_skills.append(js.skill.name)
-                    else:
-                        p_skills.append(js.skill.name)
-        if not r_skills and not p_skills:
-            r_skills, p_skills = extract_job_skills(j.title, j.requirements, j.description)
-
-        response.append(JobResponse(
-            id=j.id,
-            company_id=j.company_id,
-            company_name=j.company.name if j.company else "Đối tác",
-            company_logo=j.company.logo_url if j.company else None,
-            title=j.title,
-            description=j.description,
-            requirements=j.requirements,
-            benefits=j.benefits,
-            job_type=j.job_type,
-            location=j.location,
-            salary_min=j.salary_min,
-            salary_max=j.salary_max,
-            currency=j.currency,
-            experience_level=j.experience_level,
-            status=j.status,
-            required_skills=r_skills,
-            preferred_skills=p_skills,
-            created_at=j.created_at
-        ))
+    response = [_build_job_response(j) for j in jobs]
 
     if now - _JOBS_CACHE_TIMESTAMP >= _JOBS_CACHE_TTL:
         _JOBS_CACHE.clear()
@@ -187,10 +227,10 @@ async def trigger_seed_multi_industry(db: AsyncSession = Depends(get_db)):
     invalidate_jobs_cache()
     from app.core.seeder import seed_all_multi_industry_data
     stats = await seed_all_multi_industry_data(db)
-    
+
     count_res = await db.execute(select(Job))
     total_jobs = len(count_res.scalars().all())
-    
+
     return {
         "status": "success",
         "message": "Seeded 50 multi-industry jobs and 15 companies successfully.",
@@ -210,39 +250,7 @@ async def get_job_detail(job_id: str, db: AsyncSession = Depends(get_db)):
     job = result.scalars().first()
     if not job:
         raise HTTPException(status_code=404, detail="Không tìm thấy tin tuyển dụng.")
-
-    r_skills = []
-    p_skills = []
-    if job.job_skills:
-        for js in job.job_skills:
-            if js.skill:
-                if js.is_required:
-                    r_skills.append(js.skill.name)
-                else:
-                    p_skills.append(js.skill.name)
-    if not r_skills and not p_skills:
-        r_skills, p_skills = extract_job_skills(job.title, job.requirements, job.description)
-
-    return JobResponse(
-        id=job.id,
-        company_id=job.company_id,
-        company_name=job.company.name if job.company else "Đối tác",
-        company_logo=job.company.logo_url if job.company else None,
-        title=job.title,
-        description=job.description,
-        requirements=job.requirements,
-        benefits=job.benefits,
-        job_type=job.job_type,
-        location=job.location,
-        salary_min=job.salary_min,
-        salary_max=job.salary_max,
-        currency=job.currency,
-        experience_level=job.experience_level,
-        status=job.status,
-        required_skills=r_skills,
-        preferred_skills=p_skills,
-        created_at=job.created_at
-    )
+    return _build_job_response(job)
 
 
 @router.post("/{job_id}/report", response_model=GenericMessageResponse)
@@ -253,10 +261,7 @@ async def report_job(
     db: AsyncSession = Depends(get_db),
     auth_payload: Optional[dict] = Depends(get_current_user_payload)
 ):
-    """
-    Submits a trust & safety report for a suspicious or fraudulent job posting.
-    Complies with Phase 4 recruitment safety standards.
-    """
+    """Submits a trust & safety report for a suspicious or fraudulent job posting."""
     res = await db.execute(select(Job).where(Job.id == job_id))
     job = res.scalars().first()
     if not job:
@@ -299,10 +304,15 @@ async def create_job(
     db: AsyncSession = Depends(get_db),
     current_user: Optional[dict] = Depends(get_current_user_payload)
 ):
+    if current_user and current_user.get("role") not in ("recruiter", "admin"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Chỉ Nhà tuyển dụng hoặc Quản trị viên mới có quyền đăng tin tuyển dụng."
+        )
+
     target_company_id = data.company_id
     creator_id = current_user.get("sub") if current_user else None
 
-    # If no company_id provided, find company of logged-in user
     if not target_company_id and creator_id:
         mem_res = await db.execute(
             select(CompanyMember).where(CompanyMember.user_id == creator_id)
@@ -311,7 +321,6 @@ async def create_job(
         if membership:
             target_company_id = membership.company_id
 
-    # Fallback to first company
     if not target_company_id:
         res = await db.execute(select(Company))
         company = res.scalars().first()
@@ -326,7 +335,6 @@ async def create_job(
         if not company:
             raise HTTPException(status_code=400, detail="Doanh nghiệp không tồn tại.")
 
-    # Phase 4 Scam Risk Analysis
     scam_eval = analyze_job_scam_risk(data.title, data.description, data.requirements)
     initial_status = JobStatus.PUBLISHED
     quarantine_reason = None
@@ -363,50 +371,17 @@ async def create_job(
         request=request
     )
 
-    # Save skills
-    for skill_name in (data.required_skills or []):
-        norm = normalize_skill(skill_name)
-        s_res = await db.execute(select(Skill).where(Skill.normalized_name == norm))
-        skill_obj = s_res.scalars().first()
-        if not skill_obj:
-            skill_obj = Skill(name=skill_name, normalized_name=norm, category="hard")
-            db.add(skill_obj)
-            await db.flush()
-        db.add(JobSkill(job_id=job.id, skill_id=skill_obj.id, is_required=True, importance_weight=1.0))
-
-    for skill_name in (data.preferred_skills or []):
-        norm = normalize_skill(skill_name)
-        s_res = await db.execute(select(Skill).where(Skill.normalized_name == norm))
-        skill_obj = s_res.scalars().first()
-        if not skill_obj:
-            skill_obj = Skill(name=skill_name, normalized_name=norm, category="hard")
-            db.add(skill_obj)
-            await db.flush()
-        db.add(JobSkill(job_id=job.id, skill_id=skill_obj.id, is_required=False, importance_weight=0.5))
+    await _upsert_job_skills(db, job.id, data.required_skills, data.preferred_skills)
 
     await db.commit()
     invalidate_jobs_cache()
     await db.refresh(job)
 
-    return JobResponse(
-        id=job.id,
-        company_id=job.company_id,
-        company_name=company.name,
-        company_logo=company.logo_url,
-        title=job.title,
-        description=job.description,
-        requirements=job.requirements,
-        benefits=job.benefits,
-        job_type=job.job_type,
-        location=job.location,
-        salary_min=job.salary_min,
-        salary_max=job.salary_max,
-        currency=job.currency,
-        experience_level=job.experience_level,
-        status=job.status,
-        required_skills=data.required_skills,
-        preferred_skills=data.preferred_skills,
-        created_at=job.created_at
+    job.company = company
+    return _build_job_response(
+        job,
+        override_required=data.required_skills,
+        override_preferred=data.preferred_skills,
     )
 
 
@@ -415,8 +390,14 @@ async def update_job(
     job_id: str,
     data: JobUpdate,
     db: AsyncSession = Depends(get_db),
-    _auth: Optional[dict] = Depends(get_current_user_payload)
+    auth_payload: Optional[dict] = Depends(get_current_user_payload)
 ):
+    if auth_payload and auth_payload.get("role") not in ("recruiter", "admin"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Bạn không có quyền chỉnh sửa tin tuyển dụng."
+        )
+
     result = await db.execute(
         select(Job).options(
             selectinload(Job.company),
@@ -427,39 +408,89 @@ async def update_job(
     if not job:
         raise HTTPException(status_code=404, detail="Không tìm thấy tin tuyển dụng.")
 
-    if data.title is not None: job.title = data.title
-    if data.description is not None: job.description = data.description
-    if data.requirements is not None: job.requirements = data.requirements
-    if data.benefits is not None: job.benefits = data.benefits
-    if data.job_type is not None: job.job_type = data.job_type
-    if data.location is not None: job.location = data.location
-    if data.salary_min is not None: job.salary_min = data.salary_min
-    if data.salary_max is not None: job.salary_max = data.salary_max
-    if data.experience_level is not None: job.experience_level = data.experience_level
-    if data.status is not None: job.status = data.status
+    # Verify company ownership when a recruiter updates a job
+    if auth_payload and auth_payload.get("role") == "recruiter":
+        mem_res = await db.execute(
+            select(CompanyMember).where(
+                CompanyMember.user_id == auth_payload["sub"],
+                CompanyMember.company_id == job.company_id,
+            )
+        )
+        if not mem_res.scalars().first() and job.creator_id and job.creator_id != auth_payload["sub"]:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Bạn chỉ có quyền chỉnh sửa tin tuyển dụng thuộc doanh nghiệp của mình."
+            )
+
+    content_changed = any([
+        data.title is not None,
+        data.description is not None,
+        data.requirements is not None,
+        data.required_skills is not None,
+        data.preferred_skills is not None,
+    ])
+
+    if data.title is not None:
+        job.title = data.title
+    if data.description is not None:
+        job.description = data.description
+    if data.requirements is not None:
+        job.requirements = data.requirements
+    if data.benefits is not None:
+        job.benefits = data.benefits
+    if data.job_type is not None:
+        job.job_type = data.job_type
+    if data.location is not None:
+        job.location = data.location
+    if data.salary_min is not None:
+        job.salary_min = data.salary_min
+    if data.salary_max is not None:
+        job.salary_max = data.salary_max
+    if data.experience_level is not None:
+        job.experience_level = data.experience_level
+    if data.status is not None:
+        job.status = data.status
+        if data.status == JobStatus.PUBLISHED:
+            job.rejection_reason = None
+
+    # Re-run scam detection if job text changed by non-admin
+    if any([data.title is not None, data.description is not None, data.requirements is not None]):
+        scam_eval = analyze_job_scam_risk(job.title, job.description, job.requirements)
+        if scam_eval["is_suspicious"] and (not auth_payload or auth_payload.get("role") != "admin"):
+            job.status = JobStatus.PENDING_APPROVAL
+            job.rejection_reason = f"Tự động giữ duyệt: {', '.join(scam_eval['detected_signals'])}"
+
+    # Sync JobSkill rows if updated
+    override_req = None
+    override_pref = None
+    if data.required_skills is not None or data.preferred_skills is not None:
+        existing_req = [js.skill.name for js in (job.job_skills or []) if js.skill and js.is_required]
+        existing_pref = [js.skill.name for js in (job.job_skills or []) if js.skill and not js.is_required]
+        new_req = data.required_skills if data.required_skills is not None else existing_req
+        new_pref = data.preferred_skills if data.preferred_skills is not None else existing_pref
+        override_req = new_req
+        override_pref = new_pref
+        await db.execute(delete(JobSkill).where(JobSkill.job_id == job.id))
+        await _upsert_job_skills(db, job.id, new_req, new_pref)
+
+    # Invalidate cached match results when job requirements/content change
+    if content_changed:
+        await db.execute(delete(MatchResult).where(MatchResult.job_id == job.id))
 
     await db.commit()
     invalidate_jobs_cache()
-    await db.refresh(job)
 
-    r_skills, p_skills = extract_job_skills(job.title, job.requirements, job.description)
-    return JobResponse(
-        id=job.id,
-        company_id=job.company_id,
-        company_name=job.company.name if job.company else "Đối tác",
-        company_logo=job.company.logo_url if job.company else None,
-        title=job.title,
-        description=job.description,
-        requirements=job.requirements,
-        benefits=job.benefits,
-        job_type=job.job_type,
-        location=job.location,
-        salary_min=job.salary_min,
-        salary_max=job.salary_max,
-        currency=job.currency,
-        experience_level=job.experience_level,
-        status=job.status,
-        required_skills=r_skills,
-        preferred_skills=p_skills,
-        created_at=job.created_at
+    refreshed = (await db.execute(
+        select(Job)
+        .options(
+            selectinload(Job.company),
+            selectinload(Job.job_skills).selectinload(JobSkill.skill)
+        )
+        .execution_options(populate_existing=True)
+        .where(Job.id == job_id)
+    )).scalars().first()
+    return _build_job_response(
+        refreshed or job,
+        override_required=override_req,
+        override_preferred=override_pref,
     )

@@ -1,13 +1,15 @@
 from typing import List, Optional
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
 
+from app.api.v1.endpoints.jobs import invalidate_jobs_cache
 from app.core.database import get_db
-from app.core.security import get_current_user_payload, require_role
-from app.models.entities import Company, CompanyMember, User, UserRole
-from app.schemas.all_schemas import CompanyResponse, CompanyBase
+from app.core.security import get_current_user_payload
+from app.models.entities import Company, CompanyMember
+from app.schemas.all_schemas import CompanyBase, CompanyResponse
 
 router = APIRouter()
 
@@ -27,7 +29,6 @@ async def list_companies(
     if status_filter and status_filter != "all":
         query = query.where(Company.status == status_filter)
     else:
-        # Default to approved companies for public/candidate visibility
         query = query.where(Company.status == "approved")
 
     if industry and industry != "all":
@@ -36,15 +37,14 @@ async def list_companies(
     if search:
         search_pattern = f"%{search}%"
         query = query.where(
-            Company.name.ilike(search_pattern) | 
+            Company.name.ilike(search_pattern) |
             Company.description.ilike(search_pattern) |
             Company.address.ilike(search_pattern)
         )
 
     query = query.order_by(Company.created_at.desc()).offset(skip).limit(limit)
     result = await db.execute(query)
-    companies = result.scalars().all()
-    return companies
+    return result.scalars().all()
 
 
 @router.get("/me", response_model=CompanyResponse)
@@ -54,7 +54,6 @@ async def get_my_company(
 ):
     """Retrieve the company associated with the current recruiter."""
     if not current_user:
-        # Fallback to the first company for demo mode if no auth token
         result = await db.execute(select(Company).where(Company.status == "approved").limit(1))
         company = result.scalars().first()
         if not company:
@@ -62,7 +61,6 @@ async def get_my_company(
         return company
 
     user_id = current_user.get("sub")
-    # Check company membership
     mem_res = await db.execute(
         select(CompanyMember).options(selectinload(CompanyMember.company)).where(CompanyMember.user_id == user_id)
     )
@@ -70,12 +68,13 @@ async def get_my_company(
     if membership and membership.company:
         return membership.company
 
-    # Fallback to first company
-    res = await db.execute(select(Company).limit(1))
-    comp = res.scalars().first()
-    if not comp:
-        raise HTTPException(status_code=404, detail="Không tìm thấy doanh nghiệp của bạn.")
-    return comp
+    if current_user.get("role") == "admin":
+        res = await db.execute(select(Company).limit(1))
+        comp = res.scalars().first()
+        if comp:
+            return comp
+
+    raise HTTPException(status_code=404, detail="Không tìm thấy doanh nghiệp của bạn.")
 
 
 @router.get("/{company_id}", response_model=CompanyResponse)
@@ -93,9 +92,29 @@ async def update_company(
     company_id: str,
     data: CompanyBase,
     db: AsyncSession = Depends(get_db),
-    _auth: Optional[dict] = Depends(get_current_user_payload)
+    auth_payload: Optional[dict] = Depends(get_current_user_payload)
 ):
-    """Update company details."""
+    """Update company details with ownership verification when authenticated."""
+    if auth_payload:
+        role = auth_payload.get("role")
+        if role not in ("recruiter", "admin"):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Bạn không có quyền chỉnh sửa thông tin doanh nghiệp."
+            )
+        if role == "recruiter":
+            mem_res = await db.execute(
+                select(CompanyMember).where(
+                    CompanyMember.user_id == auth_payload["sub"],
+                    CompanyMember.company_id == company_id,
+                )
+            )
+            if not mem_res.scalars().first():
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Bạn chỉ có thể cập nhật doanh nghiệp mà mình là thành viên."
+                )
+
     result = await db.execute(select(Company).where(Company.id == company_id))
     company = result.scalars().first()
     if not company:
@@ -109,5 +128,6 @@ async def update_company(
     company.description = data.description
 
     await db.commit()
+    invalidate_jobs_cache()
     await db.refresh(company)
     return company

@@ -17,7 +17,7 @@ if not is_local_db:
 # Create engine
 engine = create_async_engine(
     settings.DATABASE_URL,
-    echo=settings.DEBUG,
+    echo=settings.SQL_ECHO,
     future=True,
     pool_pre_ping=True,
     connect_args=connect_args

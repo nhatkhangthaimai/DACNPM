@@ -1,29 +1,36 @@
-import React, { useState, useEffect } from 'react';
-import { apiService } from '../../services/api';
-import { Application } from '../../types';
+import React, { useEffect, useState } from 'react';
+import { Calendar, Send, Sparkles } from 'lucide-react';
 import { PageHeader } from '../../components/layout/PageHeader';
-import { StatusBadge } from '../../components/ui/SkillBadge';
 import { Button } from '../../components/ui/Button';
 import { Modal } from '../../components/ui/Modal';
-import { Send, Building2, Calendar, FileText, Sparkles, AlertCircle, XCircle } from 'lucide-react';
+import { StatusBadge } from '../../components/ui/SkillBadge';
+import { useAuth } from '../../context/AuthContext';
+import { useInvalidateQueries } from '../../hooks/useQueries';
+import { apiService } from '../../services/api';
+import { Application } from '../../types';
 
 export const CandidateApplications: React.FC = () => {
+  const { user } = useAuth();
+  const { invalidateApplications, invalidateNotifications } = useInvalidateQueries();
   const [applications, setApplications] = useState<Application[]>([]);
   const [selectedApp, setSelectedApp] = useState<Application | null>(null);
-
-  useEffect(() => {
-    loadApplications();
-  }, []);
+  const [appToWithdraw, setAppToWithdraw] = useState<Application | null>(null);
 
   const loadApplications = () => {
     apiService.getApplications('candidate').then(setApplications);
   };
 
-  const handleWithdraw = async (id: string) => {
-    if (confirm('Bạn có chắc chắn muốn rút đơn ứng tuyển vị trí này?')) {
-      await apiService.updateApplicationStatus(id, 'withdrawn');
-      loadApplications();
-    }
+  useEffect(() => {
+    loadApplications();
+  }, [user?.id]);
+
+  const confirmWithdraw = async () => {
+    if (!appToWithdraw) return;
+    await apiService.withdrawApplication(appToWithdraw.id);
+    setAppToWithdraw(null);
+    invalidateApplications();
+    invalidateNotifications();
+    loadApplications();
   };
 
   return (
@@ -56,17 +63,17 @@ export const CandidateApplications: React.FC = () => {
                       <Calendar className="w-3.5 h-3.5" />
                       Ngày nộp: {new Date(app.createdAt).toLocaleDateString('vi-VN')}
                     </span>
-                    {app.matchScore && (
+                    {app.matchScore !== undefined && app.matchScore !== null && (
                       <span className="flex items-center gap-1 font-semibold text-signal-navy">
                         <Sparkles className="w-3.5 h-3.5 text-signal-lime-dark" />
-                        AI Match: {app.matchScore}%
+                        AI Match: {Math.round(app.matchScore)}%
                       </span>
                     )}
                   </div>
 
                   {app.coverLetter && (
                     <p className="text-xs text-slate-500 italic line-clamp-1 pt-1">
-                      Thư giới thiệu: "{app.coverLetter}"
+                      Thư giới thiệu: &ldquo;{app.coverLetter}&rdquo;
                     </p>
                   )}
                 </div>
@@ -84,7 +91,7 @@ export const CandidateApplications: React.FC = () => {
                     <Button
                       variant="ghost"
                       size="sm"
-                      onClick={() => handleWithdraw(app.id)}
+                      onClick={() => setAppToWithdraw(app)}
                       className="text-rose-600 hover:text-rose-700 hover:bg-rose-50"
                     >
                       Rút đơn
@@ -127,7 +134,9 @@ export const CandidateApplications: React.FC = () => {
                 Điểm tương thích AI:
               </span>
               <span className="font-heading font-bold text-2xl text-signal-navy">
-                {selectedApp.matchScore || 85}%
+                {selectedApp.matchScore !== undefined && selectedApp.matchScore !== null
+                  ? `${Math.round(selectedApp.matchScore)}%`
+                  : 'Chưa chấm điểm'}
               </span>
               {selectedApp.matchBreakdown && (
                 <p className="text-xs text-slate-600 mt-2 leading-relaxed">
@@ -148,6 +157,31 @@ export const CandidateApplications: React.FC = () => {
             <div className="pt-4 border-t border-slate-100 flex justify-end">
               <Button variant="primary" onClick={() => setSelectedApp(null)}>
                 Đóng
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Withdraw Confirmation Modal */}
+      <Modal
+        isOpen={!!appToWithdraw}
+        onClose={() => setAppToWithdraw(null)}
+        title="Xác nhận rút đơn ứng tuyển"
+        maxWidth="sm"
+      >
+        {appToWithdraw && (
+          <div className="space-y-4">
+            <p className="text-sm text-slate-600">
+              Bạn có chắc chắn muốn rút đơn ứng tuyển cho vị trí{' '}
+              <strong className="text-signal-navy">{appToWithdraw.jobTitle}</strong>?
+            </p>
+            <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+              <Button variant="outline" size="sm" onClick={() => setAppToWithdraw(null)}>
+                Hủy bỏ
+              </Button>
+              <Button variant="danger" size="sm" onClick={confirmWithdraw}>
+                Xác nhận rút đơn
               </Button>
             </div>
           </div>

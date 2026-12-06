@@ -18,10 +18,10 @@ interface ProfileData {
 }
 
 export const CandidateProfilePage: React.FC = () => {
-  const { user } = useAuth();
+  const { user, isDemoMode, updateCurrentUser } = useAuth();
   const storageKey = `hiresense_profile_${user?.id || 'default'}`;
 
-  const loadProfile = (): ProfileData => {
+  const getDefaultProfile = (): ProfileData => {
     const saved = localStorage.getItem(storageKey);
     if (saved) {
       try {
@@ -43,8 +43,9 @@ export const CandidateProfilePage: React.FC = () => {
     };
   };
 
-  const [profile, setProfile] = useState<ProfileData>(loadProfile);
+  const [profile, setProfile] = useState<ProfileData>(getDefaultProfile);
   const [savedSuccess, setSavedSuccess] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
   const [avatarError, setAvatarError] = useState<string | null>(null);
 
@@ -52,9 +53,29 @@ export const CandidateProfilePage: React.FC = () => {
   const cameraInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    setProfile(loadProfile());
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.id]);
+    const fallback = getDefaultProfile();
+    setProfile(fallback);
+    if (user?.id && !isDemoMode) {
+      apiService
+        .getCandidateProfile()
+        .then((p) => {
+          const synced: ProfileData = {
+            fullName: p.fullName || user.fullName || '',
+            phone: p.phone || user.phone || '',
+            title: p.title || '',
+            location: p.location || '',
+            expectedSalary: p.expectedSalary ? String(p.expectedSalary) : '',
+            bio: p.bio || '',
+            github: p.githubUrl || '',
+            linkedin: p.linkedinUrl || '',
+            avatarUrl: fallback.avatarUrl || '',
+          };
+          setProfile(synced);
+          localStorage.setItem(storageKey, JSON.stringify(synced));
+        })
+        .catch(() => {});
+    }
+  }, [user?.id, isDemoMode]);
 
   const handleChange = (field: keyof ProfileData, value: string) => {
     setProfile(prev => ({ ...prev, [field]: value }));
@@ -90,9 +111,28 @@ export const CandidateProfilePage: React.FC = () => {
     }
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    setIsSaving(true);
     localStorage.setItem(storageKey, JSON.stringify(profile));
+    updateCurrentUser({ fullName: profile.fullName, phone: profile.phone });
+    if (!isDemoMode) {
+      try {
+        await apiService.updateCandidateProfile({
+          fullName: profile.fullName,
+          phone: profile.phone,
+          title: profile.title,
+          bio: profile.bio,
+          location: profile.location,
+          expectedSalary: profile.expectedSalary ? Number(profile.expectedSalary) : null,
+          githubUrl: profile.github,
+          linkedinUrl: profile.linkedin,
+        });
+      } catch (err) {
+        console.warn('Backend profile sync notice:', err);
+      }
+    }
+    setIsSaving(false);
     setSavedSuccess(true);
     setTimeout(() => setSavedSuccess(false), 3000);
   };
@@ -307,7 +347,7 @@ export const CandidateProfilePage: React.FC = () => {
         </div>
 
         <div className="pt-6 border-t border-slate-100 flex justify-end">
-          <Button type="submit" variant="primary">
+          <Button type="submit" variant="primary" isLoading={isSaving}>
             Lưu thay đổi hồ sơ
           </Button>
         </div>

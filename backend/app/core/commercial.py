@@ -4,7 +4,7 @@ Cleanly defines tiers, feature limits, and quota enforcement hooks
 WITHOUT activating any live payment gateway or billing charges.
 """
 
-from typing import Dict, Any, Optional
+from typing import Dict, Any
 from enum import Enum
 
 

@@ -1,6 +1,6 @@
 import React from 'react';
 import { NavLink } from 'react-router-dom';
-import { Sparkles, FileText, ArrowLeft, ShieldAlert, CheckCircle, Scale } from 'lucide-react';
+import { Sparkles, ArrowLeft, Scale } from 'lucide-react';
 import { Button } from '../../components/ui/Button';
 
 export const TermsOfServicePage: React.FC = () => {

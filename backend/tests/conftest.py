@@ -5,6 +5,7 @@ from typing import AsyncGenerator
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
 from httpx import AsyncClient, ASGITransport
 
+from app.core.config import settings
 from app.core.database import Base, get_db
 from app.core.security import get_password_hash, create_access_token
 from app.models.entities import User, UserRole, CandidateProfile, Company, Job, JobStatus
@@ -24,6 +25,17 @@ TestingSessionLocal = async_sessionmaker(
     expire_on_commit=False,
     autoflush=False
 )
+
+
+@pytest.fixture(scope="session", autouse=True)
+def isolated_test_upload_dir(tmp_path_factory):
+    """Redirect runtime file uploads during pytest into an isolated temp directory."""
+    tmp_dir = str(tmp_path_factory.mktemp("hiresense_test_uploads"))
+    orig_dir = settings.UPLOAD_DIR
+    settings.UPLOAD_DIR = tmp_dir
+    os.makedirs(tmp_dir, exist_ok=True)
+    yield tmp_dir
+    settings.UPLOAD_DIR = orig_dir
 
 
 @pytest.fixture

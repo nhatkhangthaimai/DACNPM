@@ -1,19 +1,63 @@
-from typing import List, Optional, Dict, Any
 from datetime import datetime
-from fastapi import APIRouter, Depends, HTTPException, Request
+from typing import Any, Dict, List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
 
+from app.ai.pipeline import calculate_hybrid_match
+from app.api.v1.endpoints.jobs import extract_job_skills
+from app.api.v1.endpoints.notifications import create_in_app_notification
+from app.core.audit import log_audit_event
 from app.core.database import get_db
 from app.core.security import get_current_user_payload
-from app.core.audit import log_audit_event
-from app.api.v1.endpoints.notifications import create_in_app_notification
-from app.models.entities import Application, Job, CV, User, MatchResult, ApplicationStatus
-from app.schemas.all_schemas import ApplicationCreate, ApplicationStatusUpdate, ApplicationResponse, GenericMessageResponse
-from app.ai.pipeline import calculate_hybrid_match
+from app.models.entities import Application, ApplicationStatus, CV, CompanyMember, Job, JobSkill, MatchResult
+from app.schemas.all_schemas import (
+    ApplicationCreate,
+    ApplicationResponse,
+    ApplicationStatusUpdate,
+    GenericMessageResponse,
+    MatchScoreBreakdown,
+)
 
 router = APIRouter()
+
+
+def _build_application_response(a: Application) -> ApplicationResponse:
+    """Serialize an Application ORM instance including nested match breakdown."""
+    parsed = (a.cv.parsed_data or {}) if a.cv and isinstance(a.cv.parsed_data, dict) else {}
+    mr = a.match_result
+    breakdown = None
+    if mr:
+        breakdown = MatchScoreBreakdown(
+            overall_score=mr.overall_score,
+            hard_skills_score=mr.hard_skills_score,
+            semantic_score=mr.semantic_score,
+            experience_score=mr.experience_score,
+            matched_skills=mr.matched_skills or [],
+            missing_required_skills=mr.missing_required_skills or [],
+            missing_preferred_skills=mr.missing_preferred_skills or [],
+            ai_explanation=mr.ai_explanation or "",
+            recommendations=mr.recommendations or [],
+        )
+
+    return ApplicationResponse(
+        id=a.id,
+        job_id=a.job_id,
+        job_title=a.job.title if a.job else None,
+        company_name=a.job.company.name if a.job and a.job.company else None,
+        candidate_id=a.candidate_id,
+        candidate_name=parsed.get("full_name") or "Ứng viên",
+        candidate_email=parsed.get("email") or "",
+        cv_id=a.cv_id,
+        status=a.status,
+        cover_letter=a.cover_letter,
+        internal_notes=a.internal_notes,
+        match_score=mr.overall_score if mr else None,
+        match_breakdown=breakdown,
+        created_at=a.created_at,
+    )
 
 
 @router.get("", response_model=List[ApplicationResponse])
@@ -28,36 +72,30 @@ async def get_applications(
         selectinload(Application.cv),
         selectinload(Application.match_result)
     )
-    if candidate_id:
+
+    if auth_payload:
+        role = auth_payload.get("role")
+        user_id = auth_payload.get("sub")
+        if role == "candidate":
+            query = query.where(Application.candidate_id == user_id)
+        elif role == "recruiter":
+            mem_res = await db.execute(
+                select(CompanyMember.company_id).where(CompanyMember.user_id == user_id)
+            )
+            company_ids = list(mem_res.scalars().all())
+            if company_ids:
+                query = query.join(Application.job).where(Job.company_id.in_(company_ids))
+        elif candidate_id:
+            query = query.where(Application.candidate_id == candidate_id)
+    elif candidate_id:
         query = query.where(Application.candidate_id == candidate_id)
-    elif auth_payload and auth_payload.get("role") == "candidate":
-        # Candidate only sees their own applications
-        query = query.where(Application.candidate_id == auth_payload["sub"])
 
     if job_id:
         query = query.where(Application.job_id == job_id)
 
     result = await db.execute(query.order_by(Application.created_at.desc()))
     apps = result.scalars().all()
-
-    response = []
-    for a in apps:
-        response.append(ApplicationResponse(
-            id=a.id,
-            job_id=a.job_id,
-            job_title=a.job.title if a.job else None,
-            company_name=a.job.company.name if a.job and a.job.company else None,
-            candidate_id=a.candidate_id,
-            candidate_name=a.cv.parsed_data.get("full_name", "Ứng viên") if a.cv and a.cv.parsed_data else "Ứng viên",
-            candidate_email=a.cv.parsed_data.get("email", "") if a.cv and a.cv.parsed_data else "",
-            cv_id=a.cv_id,
-            status=a.status,
-            cover_letter=a.cover_letter,
-            internal_notes=a.internal_notes,
-            match_score=a.match_result.overall_score if a.match_result else 85.0,
-            created_at=a.created_at
-        ))
-    return response
+    return [_build_application_response(a) for a in apps]
 
 
 @router.post("", response_model=ApplicationResponse)
@@ -67,31 +105,53 @@ async def submit_application(
     db: AsyncSession = Depends(get_db),
     auth_payload: Optional[dict] = Depends(get_current_user_payload)
 ):
-    # Fetch job & cv
     job = (await db.execute(
-        select(Job).options(selectinload(Job.company), selectinload(Job.job_skills)).where(Job.id == data.job_id)
+        select(Job)
+        .options(selectinload(Job.company), selectinload(Job.job_skills).selectinload(JobSkill.skill))
+        .where(Job.id == data.job_id)
     )).scalars().first()
     cv = (await db.execute(select(CV).where(CV.id == data.cv_id))).scalars().first()
 
     if not job or not cv:
         raise HTTPException(status_code=404, detail="Không tìm thấy việc làm hoặc CV.")
 
-    # Determine real candidate ID from authenticated token
+    if cv.extraction_status in ("failed", "extraction_failed"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Không thể ứng tuyển bằng CV bị lỗi trích xuất. Vui lòng tải lại CV hợp lệ hoặc bổ sung thông tin."
+        )
+
     candidate_id = auth_payload.get("sub") if auth_payload else "user-cand-1"
 
-    app = Application(
+    # Prevent duplicate active applications to the same job
+    dup_res = await db.execute(
+        select(Application).where(
+            Application.job_id == data.job_id,
+            Application.candidate_id == candidate_id,
+            Application.status != ApplicationStatus.WITHDRAWN,
+        )
+    )
+    if dup_res.scalars().first():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Bạn đã nộp đơn ứng tuyển vào vị trí này rồi."
+        )
+
+    app_record = Application(
         job_id=data.job_id,
         candidate_id=candidate_id,
         cv_id=data.cv_id,
         status=ApplicationStatus.SUBMITTED,
         cover_letter=data.cover_letter,
     )
-    db.add(app)
+    db.add(app_record)
     await db.flush()
 
-    # Automatically compute match result
-    job_req_skills = [js.skill.name for js in job.job_skills if js.skill and js.is_required] if job.job_skills else ["Chuyên môn"]
-    job_pref_skills = [js.skill.name for js in job.job_skills if js.skill and not js.is_required] if job.job_skills else []
+    if job.job_skills:
+        job_req_skills = [js.skill.name for js in job.job_skills if js.skill and js.is_required]
+        job_pref_skills = [js.skill.name for js in job.job_skills if js.skill and not js.is_required]
+    else:
+        job_req_skills, job_pref_skills = extract_job_skills(job.title, job.requirements, job.description)
 
     job_data_for_match = {
         "title": job.title,
@@ -105,7 +165,7 @@ async def submit_application(
     match_rec = MatchResult(
         job_id=job.id,
         cv_id=cv.id,
-        application_id=app.id,
+        application_id=app_record.id,
         overall_score=breakdown["overall_score"],
         hard_skills_score=breakdown["hard_skills_score"],
         semantic_score=breakdown["semantic_score"],
@@ -118,7 +178,6 @@ async def submit_application(
     )
     db.add(match_rec)
 
-    # In-App Notification to Recruiter
     if job.creator_id:
         await create_in_app_notification(
             db,
@@ -126,10 +185,9 @@ async def submit_application(
             title="Hồ sơ ứng tuyển mới",
             message=f"Có ứng viên mới nộp đơn cho vị trí '{job.title}' (Điểm khớp AI: {round(match_rec.overall_score)}%).",
             type="application_update",
-            link="/recruiter/candidates"
+            link="/recruiter/applications"
         )
 
-    # In-App Notification to Candidate
     await create_in_app_notification(
         db,
         user_id=candidate_id,
@@ -144,30 +202,16 @@ async def submit_application(
         action="application.submitted",
         user_id=candidate_id,
         target_type="application",
-        target_id=app.id,
+        target_id=app_record.id,
         details={"job_id": job.id, "match_score": match_rec.overall_score},
         request=request
     )
     await db.commit()
 
-    cand_name = cv.parsed_data.get("full_name", "Ứng viên") if cv.parsed_data else "Ứng viên"
-    cand_email = cv.parsed_data.get("email", "") if cv.parsed_data else ""
-
-    return ApplicationResponse(
-        id=app.id,
-        job_id=app.job_id,
-        job_title=job.title,
-        company_name=job.company.name if job.company else None,
-        candidate_id=app.candidate_id,
-        candidate_name=cand_name,
-        candidate_email=cand_email,
-        cv_id=app.cv_id,
-        status=app.status,
-        cover_letter=app.cover_letter,
-        internal_notes=app.internal_notes,
-        match_score=match_rec.overall_score,
-        created_at=app.created_at
-    )
+    app_record.job = job
+    app_record.cv = cv
+    app_record.match_result = match_rec
+    return _build_application_response(app_record)
 
 
 @router.delete("/{app_id}", response_model=GenericMessageResponse)
@@ -177,30 +221,28 @@ async def withdraw_application(
     db: AsyncSession = Depends(get_db),
     auth_payload: Optional[dict] = Depends(get_current_user_payload)
 ):
-    """
-    Candidate withdrawal of their submitted application (Phase 5).
-    """
+    """Candidate withdrawal of their submitted application."""
     res = await db.execute(
         select(Application).options(selectinload(Application.job)).where(Application.id == app_id)
     )
-    app = res.scalars().first()
-    if not app:
+    app_record = res.scalars().first()
+    if not app_record:
         raise HTTPException(status_code=404, detail="Không tìm thấy đơn ứng tuyển.")
 
     user_id = auth_payload.get("sub") if auth_payload else None
-    if user_id and app.candidate_id != user_id and auth_payload.get("role") != "admin":
+    if user_id and app_record.candidate_id != user_id and auth_payload.get("role") != "admin":
         raise HTTPException(status_code=403, detail="Bạn không có quyền rút hồ sơ này.")
 
-    app.status = ApplicationStatus.WITHDRAWN
+    app_record.status = ApplicationStatus.WITHDRAWN
 
-    if app.job and app.job.creator_id:
+    if app_record.job and app_record.job.creator_id:
         await create_in_app_notification(
             db,
-            user_id=app.job.creator_id,
+            user_id=app_record.job.creator_id,
             title="Ứng viên đã rút đơn",
-            message=f"Ứng viên đã rút đơn ứng tuyển cho vị trí '{app.job.title}'.",
+            message=f"Ứng viên đã rút đơn ứng tuyển cho vị trí '{app_record.job.title}'.",
             type="application_update",
-            link="/recruiter/candidates"
+            link="/recruiter/applications"
         )
 
     await log_audit_event(
@@ -208,7 +250,7 @@ async def withdraw_application(
         action="application.withdrawn",
         user_id=user_id,
         target_type="application",
-        target_id=app.id,
+        target_id=app_record.id,
         request=request
     )
     await db.commit()
@@ -224,32 +266,44 @@ async def update_application_status(
     auth_payload: Optional[dict] = Depends(get_current_user_payload)
 ):
     res = await db.execute(
-        select(Application).options(selectinload(Application.job)).where(Application.id == app_id)
+        select(Application).options(
+            selectinload(Application.job).selectinload(Job.company),
+            selectinload(Application.cv),
+            selectinload(Application.match_result),
+        ).where(Application.id == app_id)
     )
-    app = res.scalars().first()
-    if not app:
+    app_record = res.scalars().first()
+    if not app_record:
         raise HTTPException(status_code=404, detail="Không tìm thấy đơn ứng tuyển.")
 
-    old_status = app.status
-    app.status = data.status
-    if data.internal_notes is not None:
-        app.internal_notes = data.internal_notes
+    # Enforce RBAC when authenticated
+    if auth_payload:
+        role = auth_payload.get("role")
+        user_id = auth_payload.get("sub")
+        if role == "candidate":
+            if app_record.candidate_id != user_id or data.status != ApplicationStatus.WITHDRAWN:
+                raise HTTPException(status_code=403, detail="Ứng viên chỉ có quyền rút đơn ứng tuyển của chính mình.")
 
-    # Notify candidate of status update
+    old_status = app_record.status
+    app_record.status = data.status
+    if data.internal_notes is not None:
+        app_record.internal_notes = data.internal_notes
+
     status_text_map = {
         "reviewing": "đang được xem xét",
         "shortlisted": "đã được chọn vào danh sách phỏng vấn",
         "interviewed": "đã hoàn thành phỏng vấn",
         "offered": "đã được gửi lời mời nhận việc (Offer)",
-        "rejected": "chưa phù hợp với đợt tuyển dụng này"
+        "rejected": "chưa phù hợp với đợt tuyển dụng này",
+        "withdrawn": "đã được rút lại bởi ứng viên",
     }
     status_label = status_text_map.get(data.status, data.status)
-    if app.job:
+    if app_record.job and data.status != ApplicationStatus.WITHDRAWN:
         await create_in_app_notification(
             db,
-            user_id=app.candidate_id,
+            user_id=app_record.candidate_id,
             title="Cập nhật trạng thái hồ sơ ứng tuyển",
-            message=f"Hồ sơ của bạn cho vị trí '{app.job.title}' {status_label}.",
+            message=f"Hồ sơ của bạn cho vị trí '{app_record.job.title}' {status_label}.",
             type="application_update",
             link="/candidate/applications"
         )
@@ -259,23 +313,12 @@ async def update_application_status(
         action="application.status_updated",
         user_id=auth_payload.get("sub") if auth_payload else None,
         target_type="application",
-        target_id=app.id,
+        target_id=app_record.id,
         details={"old_status": old_status, "new_status": data.status},
         request=request
     )
     await db.commit()
-    await db.refresh(app)
-
-    return ApplicationResponse(
-        id=app.id,
-        job_id=app.job_id,
-        candidate_id=app.candidate_id,
-        cv_id=app.cv_id,
-        status=app.status,
-        cover_letter=app.cover_letter,
-        internal_notes=app.internal_notes,
-        created_at=app.created_at
-    )
+    return _build_application_response(app_record)
 
 
 @router.put("/{app_id}/schedule-interview", response_model=GenericMessageResponse)
@@ -286,14 +329,15 @@ async def schedule_interview(
     db: AsyncSession = Depends(get_db),
     auth_payload: Optional[dict] = Depends(get_current_user_payload)
 ):
-    """
-    Recruiter schedules an interview with specific timestamp and location (Phase 6).
-    """
+    """Recruiter schedules an interview with specific timestamp and location."""
+    if auth_payload and auth_payload.get("role") not in ("recruiter", "admin"):
+        raise HTTPException(status_code=403, detail="Chỉ Nhà tuyển dụng mới có quyền xếp lịch phỏng vấn.")
+
     res = await db.execute(
         select(Application).options(selectinload(Application.job)).where(Application.id == app_id)
     )
-    app = res.scalars().first()
-    if not app:
+    app_record = res.scalars().first()
+    if not app_record:
         raise HTTPException(status_code=404, detail="Không tìm thấy đơn ứng tuyển.")
 
     interview_time_str = schedule_data.get("interview_time")
@@ -302,21 +346,20 @@ async def schedule_interview(
 
     if interview_time_str:
         try:
-            app.interview_time = datetime.fromisoformat(interview_time_str)
+            app_record.interview_time = datetime.fromisoformat(interview_time_str)
         except Exception:
             pass
-    app.interview_location = interview_location
-    app.status = ApplicationStatus.INTERVIEWED
+    app_record.interview_location = interview_location
+    app_record.status = ApplicationStatus.INTERVIEWED
     if notes:
-        app.internal_notes = f"{app.internal_notes or ''}\nLịch phỏng vấn: {notes}".strip()
+        app_record.internal_notes = f"{app_record.internal_notes or ''}\nLịch phỏng vấn: {notes}".strip()
 
-    # Notify Candidate
-    if app.job:
+    if app_record.job:
         await create_in_app_notification(
             db,
-            user_id=app.candidate_id,
+            user_id=app_record.candidate_id,
             title="Lời mời phỏng vấn",
-            message=f"Bạn có lịch phỏng vấn cho vị trí '{app.job.title}' tại {interview_location}.",
+            message=f"Bạn có lịch phỏng vấn cho vị trí '{app_record.job.title}' tại {interview_location}.",
             type="interview",
             link="/candidate/applications"
         )
@@ -326,7 +369,7 @@ async def schedule_interview(
         action="application.interview_scheduled",
         user_id=auth_payload.get("sub") if auth_payload else None,
         target_type="application",
-        target_id=app.id,
+        target_id=app_record.id,
         details={"location": interview_location, "time": interview_time_str},
         request=request
     )

@@ -1,13 +1,15 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiService } from '../../services/api';
+import { useInvalidateQueries } from '../../hooks/useQueries';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Button } from '../../components/ui/Button';
 import { SkillBadge } from '../../components/ui/SkillBadge';
-import { Sparkles, Plus, ArrowLeft, CheckCircle2, Building2 } from 'lucide-react';
+import { Sparkles, ArrowLeft, AlertCircle } from 'lucide-react';
 
 export const CreateJobPage: React.FC = () => {
   const navigate = useNavigate();
+  const { invalidateJobs } = useInvalidateQueries();
   const [title, setTitle] = useState('');
   const [jobType, setJobType] = useState('full_time');
   const [location, setLocation] = useState('TP. Hồ Chí Minh');
@@ -19,11 +21,12 @@ export const CreateJobPage: React.FC = () => {
   const [benefits, setBenefits] = useState('');
 
   // Skills
-  const [requiredSkills, setRequiredSkills] = useState<string[]>(['ReactJS', 'TypeScript', 'Tailwind CSS', 'FastAPI']);
+  const [requiredSkills, setRequiredSkills] = useState<string[]>(['ReactJS', 'TypeScript', 'FastAPI']);
   const [newSkillInput, setNewSkillInput] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
-  const handleAddSkill = (e: React.KeyboardEvent | React.MouseEvent) => {
+  const handleAddSkill = () => {
     if (newSkillInput.trim() && !requiredSkills.includes(newSkillInput.trim())) {
       setRequiredSkills([...requiredSkills, newSkillInput.trim()]);
       setNewSkillInput('');
@@ -35,34 +38,61 @@ export const CreateJobPage: React.FC = () => {
   };
 
   const handleAiSuggestSkills = () => {
-    const suggestions = ['Docker', 'PostgreSQL', 'pgvector', 'Microservices', 'RESTful API', 'Git'];
+    const text = `${title} ${description} ${requirements}`.toLowerCase();
+    let suggestions = ['Docker', 'PostgreSQL', 'Git', 'RESTful API'];
+    if (/kế toán|tài chính|kiểm toán|thuế/.test(text)) {
+      suggestions = ['Kế toán tổng hợp', 'MISA', 'Excel', 'Báo cáo tài chính', 'Kế toán thuế'];
+    } else if (/marketing|seo|content|ads|media/.test(text)) {
+      suggestions = ['SEO', 'Google Analytics', 'Content Marketing', 'Facebook Ads', 'Copywriting'];
+    } else if (/nhân sự|hr|tuyển dụng|c&b/.test(text)) {
+      suggestions = ['Tuyển dụng', 'HRBP', 'Luật lao động', 'Tính lương', 'C&B'];
+    } else if (/thiết kế|design|ui|ux|figma/.test(text)) {
+      suggestions = ['Figma', 'UI/UX', 'Photoshop', 'Illustrator'];
+    } else if (/ai|machine learning|llm|nlp|data/.test(text)) {
+      suggestions = ['Python', 'PyTorch', 'LLMs', 'RAG', 'pgvector', 'FastAPI'];
+    } else if (/frontend|react|vue/.test(text)) {
+      suggestions = ['ReactJS', 'TypeScript', 'Tailwind CSS', 'Git'];
+    }
     const merged = Array.from(new Set([...requiredSkills, ...suggestions]));
     setRequiredSkills(merged);
   };
 
   const handleSubmit = async (status: 'published' | 'draft' | 'pending_approval') => {
-    if (!title || !description || !requirements) {
-      alert('Vui lòng điền đầy đủ Tiêu đề, Mô tả và Yêu cầu công việc.');
+    setSubmitError(null);
+    if (!title.trim() || !description.trim() || !requirements.trim()) {
+      setSubmitError('Vui lòng điền đầy đủ Tiêu đề, Mô tả và Yêu cầu công việc.');
+      return;
+    }
+    const minVal = salaryMin ? Number(salaryMin) : undefined;
+    const maxVal = salaryMax ? Number(salaryMax) : undefined;
+    if (minVal && maxVal && minVal > maxVal) {
+      setSubmitError('Mức lương tối thiểu không được lớn hơn mức lương tối đa.');
       return;
     }
 
     setIsSubmitting(true);
-    await apiService.createJob({
-      title,
-      jobType: jobType as any,
-      location,
-      salaryMin: Number(salaryMin),
-      salaryMax: Number(salaryMax),
-      experienceLevel: experienceLevel as any,
-      description,
-      requirements,
-      benefits,
-      status,
-      requiredSkills,
-      preferredSkills: ['Docker', 'CI/CD'],
-    });
-    setIsSubmitting(false);
-    navigate('/recruiter/jobs');
+    try {
+      await apiService.createJob({
+        title: title.trim(),
+        jobType: jobType as any,
+        location: location.trim(),
+        salaryMin: minVal,
+        salaryMax: maxVal,
+        experienceLevel: experienceLevel as any,
+        description: description.trim(),
+        requirements: requirements.trim(),
+        benefits: benefits.trim(),
+        status,
+        requiredSkills,
+        preferredSkills: ['Docker', 'Git'],
+      });
+      invalidateJobs();
+      navigate('/recruiter/jobs');
+    } catch (err: any) {
+      setSubmitError(err?.response?.data?.detail || 'Không thể đăng tin tuyển dụng. Vui lòng thử lại.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -82,6 +112,12 @@ export const CreateJobPage: React.FC = () => {
       />
 
       <div className="bg-white p-6 sm:p-8 rounded-3xl border border-slate-200/80 shadow-sm space-y-6">
+        {submitError && (
+          <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{submitError}</span>
+          </div>
+        )}
         <div>
           <label className="block text-xs font-semibold uppercase text-signal-slate mb-1.5">
             Tiêu đề Vị trí tuyển dụng *
@@ -192,7 +228,7 @@ export const CreateJobPage: React.FC = () => {
               type="text"
               value={newSkillInput}
               onChange={(e) => setNewSkillInput(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), handleAddSkill(e))}
+              onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), handleAddSkill())}
               placeholder="Nhập kỹ năng rồi bấm Thêm (e.g. PyTorch, Docker)..."
               className="flex-1 bg-white text-xs rounded-xl px-4 py-2 border border-slate-200 focus:outline-none focus:border-signal-navy"
             />

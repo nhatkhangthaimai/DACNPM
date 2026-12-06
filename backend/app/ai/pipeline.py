@@ -445,9 +445,9 @@ def extract_pdf_text(file_bytes: bytes) -> Tuple[str, bool, str]:
     NEVER uses file_bytes.decode('utf-8') directly!
     Returns: (extracted_text, success, error_message)
     """
-    # 1. Primary Parser: PyMuPDF (fitz)
+    # 1. Primary Parser: PyMuPDF
     try:
-        import fitz
+        import pymupdf as fitz
         with fitz.open(stream=file_bytes, filetype="pdf") as doc:
             if doc.page_count == 0:
                 return "", False, "Tài liệu PDF không có trang nào."
@@ -817,11 +817,11 @@ def generate_embedding(text: str, fast: bool = False) -> Optional[List[float]]:
         except Exception as e:
             print(f"[Gemini Embedding Warning]: {e}")
 
-    # Deterministic local TF-IDF / hash embedding (768 dimensions) for fast/standalone/test mode
+    # Deterministic local token-hash embedding (768 dimensions) for fast/standalone/test mode
     vec = [0.0] * 768
     words = re.findall(r'\b[a-zA-Z0-9_\+#\.]+\b', cleaned_text.lower())
     for w in words:
-        h = abs(hash(w)) % 768
+        h = int.from_bytes(hashlib.md5(w.encode("utf-8")).digest()[:4], "big") % 768
         vec[h] += 1.0
 
     # L2 normalize

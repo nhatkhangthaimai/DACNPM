@@ -13,11 +13,9 @@ import {
   PlusCircle,
   Users,
   Building2,
-  ShieldCheck,
   CheckSquare,
   BarChart3,
   LogOut,
-  ChevronRight,
   ExternalLink
 } from 'lucide-react';
 
@@ -27,7 +25,7 @@ interface SidebarProps {
 }
 
 export const AppSidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
-  const { user, role, isDemoMode, isDemoAllowed, switchDemoRole, logout } = useAuth();
+  const { user, role, switchDemoRole, logout } = useAuth();
   const navigate = useNavigate();
 
   const candidateNav = [

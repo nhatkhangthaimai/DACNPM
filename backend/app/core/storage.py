@@ -32,8 +32,8 @@ class LocalStorageService(BaseStorageService):
     Secure Local Filesystem Storage with path-traversal defenses
     and HMAC-SHA256 signed temporary access tokens.
     """
-    def __init__(self, upload_dir: str = settings.UPLOAD_DIR):
-        self.upload_dir = upload_dir
+    def __init__(self, upload_dir: Optional[str] = None):
+        self.upload_dir = upload_dir or settings.UPLOAD_DIR
         os.makedirs(self.upload_dir, exist_ok=True)
 
     async def save_file(self, content: bytes, filename: str, mime_type: str) -> Tuple[str, str]:

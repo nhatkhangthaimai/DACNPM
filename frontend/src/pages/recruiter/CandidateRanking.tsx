@@ -1,15 +1,17 @@
 import React, { useState, useEffect } from 'react';
 import { apiService } from '../../services/api';
 import { Application, Job } from '../../types';
+import { useAuth } from '../../context/AuthContext';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { MatchScoreRing } from '../../components/ui/MatchScoreRing';
-import { StatusBadge, SkillBadge } from '../../components/ui/SkillBadge';
+import { StatusBadge } from '../../components/ui/SkillBadge';
 import { Button } from '../../components/ui/Button';
 import { Modal } from '../../components/ui/Modal';
 import { SkillGapPanel } from '../../components/ui/SkillGapPanel';
-import { Users, Sparkles, Filter, CheckCircle2, XCircle, FileText, ChevronRight } from 'lucide-react';
+import { Sparkles, Users } from 'lucide-react';
 
 export const CandidateRanking: React.FC = () => {
+  const { user } = useAuth();
   const [applications, setApplications] = useState<Application[]>([]);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [selectedJobFilter, setSelectedJobFilter] = useState<string>('all');
@@ -18,7 +20,7 @@ export const CandidateRanking: React.FC = () => {
 
   useEffect(() => {
     loadData();
-  }, []);
+  }, [user?.id]);
 
   const loadData = () => {
     Promise.all([
@@ -79,7 +81,7 @@ export const CandidateRanking: React.FC = () => {
 
       {/* Candidate Ranking List */}
       <div className="space-y-4">
-        {filteredApps.map((app, index) => (
+        {filteredApps.length > 0 ? filteredApps.map((app, index) => (
           <div
             key={app.id}
             className="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-sm hover:shadow-md transition-all flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6"
@@ -90,7 +92,7 @@ export const CandidateRanking: React.FC = () => {
                 <div className="w-8 h-8 rounded-full bg-signal-navy text-white flex items-center justify-center font-heading font-bold text-sm">
                   #{index + 1}
                 </div>
-                <MatchScoreRing score={app.matchScore || 85} size={76} strokeWidth={6} />
+                <MatchScoreRing score={app.matchScore ?? 0} size={76} strokeWidth={6} />
               </div>
 
               <div>
@@ -147,7 +149,13 @@ export const CandidateRanking: React.FC = () => {
               </select>
             </div>
           </div>
-        ))}
+        )) : (
+          <div className="bg-white rounded-3xl p-12 border border-slate-200/80 text-center space-y-2">
+            <Users className="w-10 h-10 text-slate-300 mx-auto" />
+            <h4 className="font-heading font-bold text-base text-signal-navy">Chưa có ứng viên nào cho tiêu chí này</h4>
+            <p className="text-xs text-signal-slate">Các hồ sơ ứng tuyển mới sẽ tự động được chấm điểm và xếp hạng tại đây.</p>
+          </div>
+        )}
       </div>
 
       {/* AI Report & Recruiter Review Modal */}

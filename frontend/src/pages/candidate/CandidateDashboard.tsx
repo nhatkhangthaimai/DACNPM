@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { apiService } from '../../services/api';
 import { useJobs, useCandidateCVs, useApplications } from '../../hooks/useQueries';
-import { Job, CV, Application, MatchScoreBreakdown } from '../../types';
+import { CV, MatchScoreBreakdown } from '../../types';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { StatCard } from '../../components/ui/StatCard';
 import { JobCard } from '../../components/ui/JobCard';
@@ -18,14 +18,8 @@ import {
   Send,
   Sparkles,
   ArrowRight,
-  TrendingUp,
   AlertCircle,
-  CheckCircle2,
   UploadCloud,
-  ChevronDown,
-  Layers,
-  XCircle,
-  CheckCircle,
   RefreshCw
 } from 'lucide-react';
 
@@ -44,8 +38,6 @@ export const CandidateDashboard: React.FC = () => {
   const {
     data: cvs = [],
     isLoading: isCvsLoading,
-    isError: isCvsError,
-    refetch: refetchCvs
   } = useCandidateCVs(user?.id);
 
   const {
@@ -127,7 +119,7 @@ export const CandidateDashboard: React.FC = () => {
     <div className="space-y-8">
       {/* Page Header */}
       <PageHeader
-        title={`Chào mừng trở lại, ${user?.fullName || 'Nguyễn Văn An'}!`}
+        title={`Chào mừng trở lại, ${user?.fullName || 'Ứng viên'}!`}
         subtitle={
           selectedCV
             ? (topRecommended && topRecommended.score >= 70
@@ -428,7 +420,7 @@ export const CandidateDashboard: React.FC = () => {
                         {selectedCV.fileName}
                       </span>
                       <span className="text-[11px] text-signal-slate">
-                        Ứng viên: {selectedCV.parsedData?.fullName || user?.fullName || 'Nguyễn Văn An'}
+                        Ứng viên: {selectedCV.parsedData?.fullName || user?.fullName || 'Ứng viên'}
                       </span>
                     </div>
                   </div>

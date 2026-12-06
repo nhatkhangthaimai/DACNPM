@@ -1,5 +1,4 @@
 import logging
-from datetime import timedelta
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, status, Request
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -8,14 +7,16 @@ from sqlalchemy.future import select
 from app.core.database import get_db
 from app.core.security import (
     verify_password, get_password_hash, create_access_token,
-    get_current_user_payload, create_password_reset_token, decode_password_reset_token
+    get_current_user_payload, get_authenticated_user_payload,
+    create_password_reset_token, decode_password_reset_token
 )
 from app.core.rate_limiter import auth_rate_limiter, register_rate_limiter
 from app.core.audit import log_audit_event
 from app.models.entities import User, CandidateProfile, Company, CompanyMember, UserRole
 from app.schemas.all_schemas import (
     Token, LoginRequest, RegisterCandidateRequest, RegisterRecruiterRequest,
-    UserResponse, ForgotPasswordRequest, ResetPasswordRequest, GenericMessageResponse
+    UserResponse, CandidateProfileResponse, CandidateProfileUpdate,
+    ForgotPasswordRequest, ResetPasswordRequest, GenericMessageResponse
 )
 
 logger = logging.getLogger("hiresense.auth")
@@ -329,4 +330,97 @@ async def get_me(
         company_id=company_id,
         company_name=company_name,
         created_at=user.created_at
+    )
+
+
+@router.get("/profile", response_model=CandidateProfileResponse)
+async def get_my_candidate_profile(
+    db: AsyncSession = Depends(get_db),
+    auth_payload: dict = Depends(get_authenticated_user_payload)
+):
+    """Retrieve the authenticated user's candidate profile (creates empty profile if missing)."""
+    user_id = auth_payload["sub"]
+    user = (await db.execute(select(User).where(User.id == user_id))).scalars().first()
+    if not user:
+        raise HTTPException(status_code=404, detail="Không tìm thấy người dùng.")
+
+    prof = (await db.execute(select(CandidateProfile).where(CandidateProfile.user_id == user_id))).scalars().first()
+    if not prof:
+        prof = CandidateProfile(user_id=user_id, title="")
+        db.add(prof)
+        await db.commit()
+        await db.refresh(prof)
+
+    return CandidateProfileResponse(
+        id=prof.id,
+        user_id=prof.user_id,
+        full_name=user.full_name,
+        phone=user.phone,
+        title=prof.title,
+        bio=prof.bio,
+        location=prof.location,
+        years_of_experience=prof.years_of_experience or 0.0,
+        expected_salary=prof.expected_salary,
+        github_url=prof.github_url,
+        linkedin_url=prof.linkedin_url,
+        portfolio_url=prof.portfolio_url,
+    )
+
+
+@router.put("/profile", response_model=CandidateProfileResponse)
+async def update_my_candidate_profile(
+    data: CandidateProfileUpdate,
+    db: AsyncSession = Depends(get_db),
+    auth_payload: dict = Depends(get_authenticated_user_payload)
+):
+    """Update authenticated user's CandidateProfile and basic contact fields."""
+    user_id = auth_payload["sub"]
+    user = (await db.execute(select(User).where(User.id == user_id))).scalars().first()
+    if not user:
+        raise HTTPException(status_code=404, detail="Không tìm thấy người dùng.")
+
+    if data.full_name is not None and data.full_name.strip():
+        user.full_name = data.full_name.strip()
+    if data.phone is not None:
+        user.phone = data.phone.strip()
+
+    prof = (await db.execute(select(CandidateProfile).where(CandidateProfile.user_id == user_id))).scalars().first()
+    if not prof:
+        prof = CandidateProfile(user_id=user_id)
+        db.add(prof)
+
+    if data.title is not None:
+        prof.title = data.title
+    if data.bio is not None:
+        prof.bio = data.bio
+    if data.location is not None:
+        prof.location = data.location
+    if data.years_of_experience is not None:
+        prof.years_of_experience = data.years_of_experience
+    if data.expected_salary is not None:
+        prof.expected_salary = data.expected_salary
+    if data.github_url is not None:
+        prof.github_url = data.github_url
+    if data.linkedin_url is not None:
+        prof.linkedin_url = data.linkedin_url
+    if data.portfolio_url is not None:
+        prof.portfolio_url = data.portfolio_url
+
+    await db.commit()
+    await db.refresh(prof)
+    await db.refresh(user)
+
+    return CandidateProfileResponse(
+        id=prof.id,
+        user_id=prof.user_id,
+        full_name=user.full_name,
+        phone=user.phone,
+        title=prof.title,
+        bio=prof.bio,
+        location=prof.location,
+        years_of_experience=prof.years_of_experience or 0.0,
+        expected_salary=prof.expected_salary,
+        github_url=prof.github_url,
+        linkedin_url=prof.linkedin_url,
+        portfolio_url=prof.portfolio_url,
     )

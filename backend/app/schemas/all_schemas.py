@@ -1,6 +1,6 @@
 from typing import Optional, List, Dict, Any
 from datetime import datetime
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr
 
 
 # ================= AUTH SCHEMAS =================
@@ -69,13 +69,14 @@ class UserResponse(BaseModel):
     company_name: Optional[str] = None
     created_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class CandidateProfileResponse(BaseModel):
     id: str
     user_id: str
+    full_name: Optional[str] = None
+    phone: Optional[str] = None
     title: Optional[str] = None
     bio: Optional[str] = None
     location: Optional[str] = None
@@ -85,8 +86,20 @@ class CandidateProfileResponse(BaseModel):
     linkedin_url: Optional[str] = None
     portfolio_url: Optional[str] = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
+
+
+class CandidateProfileUpdate(BaseModel):
+    full_name: Optional[str] = None
+    phone: Optional[str] = None
+    title: Optional[str] = None
+    bio: Optional[str] = None
+    location: Optional[str] = None
+    years_of_experience: Optional[float] = None
+    expected_salary: Optional[int] = None
+    github_url: Optional[str] = None
+    linkedin_url: Optional[str] = None
+    portfolio_url: Optional[str] = None
 
 
 # ================= COMPANY SCHEMAS =================
@@ -108,10 +121,11 @@ class CompanyResponse(CompanyBase):
     slug: str
     logo_url: Optional[str] = None
     status: str
+    verification_status: Optional[str] = "unverified"
+    tax_id: Optional[str] = None
     created_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 # ================= SKILL SCHEMAS =================
@@ -173,8 +187,7 @@ class JobResponse(BaseModel):
     preferred_skills: List[str] = []
     created_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 # ================= CV SCHEMAS =================
@@ -225,8 +238,7 @@ class CVResponse(BaseModel):
     parsed_data: Optional[CVExtractedData] = None
     created_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class MatchBlockedResponse(BaseModel):
@@ -276,8 +288,7 @@ class ApplicationResponse(BaseModel):
     match_breakdown: Optional[MatchScoreBreakdown] = None
     created_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class MatchRequest(BaseModel):

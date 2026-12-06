@@ -8,7 +8,7 @@ import { Sparkles, Lock, Mail, ArrowRight, ShieldCheck, UserCheck, Building2, Al
 
 export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
-  const { login, switchDemoRole, isDemoAllowed, authError, clearAuthError, forgotPassword } = useAuth();
+  const { login, switchDemoRole, authError, clearAuthError, forgotPassword } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [selectedRole, setSelectedRole] = useState<UserRole>('candidate');

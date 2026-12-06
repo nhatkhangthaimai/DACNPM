@@ -4,7 +4,7 @@ import { Job, CV, MatchScoreBreakdown } from '../../types';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { SkillGapPanel } from '../../components/ui/SkillGapPanel';
 import { Button } from '../../components/ui/Button';
-import { Sparkles, AlertTriangle, Cpu, FileText, Briefcase, RefreshCw } from 'lucide-react';
+import { Sparkles, AlertTriangle, Cpu, FileText, Briefcase } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 
 export const JobMatchingCenter: React.FC = () => {
@@ -18,26 +18,47 @@ export const JobMatchingCenter: React.FC = () => {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!user?.id) {
+      setCvs([]);
+      setSelectedCvId('');
+      setMatchResult(null);
+      setErrorMessage(null);
+      return;
+    }
+
+    let cancelled = false;
+    setErrorMessage(null);
     Promise.all([
       apiService.getJobs(),
-      apiService.getCandidateCVs(user?.id || 'user-cand-1'),
-    ]).then(([jobsData, cvsData]) => {
-      setJobs(jobsData);
-      setCvs(cvsData);
-      const initialJob = jobsData.length > 0 ? jobsData[0] : null;
-      const initialCv = cvsData.length > 0 ? (cvsData.find(c => c.isPrimary) || cvsData[0]) : null;
+      apiService.getCandidateCVs(user.id),
+    ])
+      .then(([jobsData, cvsData]) => {
+        if (cancelled) return;
+        setJobs(jobsData);
+        setCvs(cvsData);
+        const initialJob = jobsData.length > 0 ? jobsData[0] : null;
+        const initialCv = cvsData.length > 0 ? (cvsData.find(c => c.isPrimary) || cvsData[0]) : null;
 
-      if (initialJob) setSelectedJobId(initialJob.id);
-      if (initialCv) setSelectedCvId(initialCv.id);
+        setSelectedJobId(initialJob ? initialJob.id : '');
+        setSelectedCvId(initialCv ? initialCv.id : '');
 
-      // Compute initial match if valid
-      if (initialJob && initialCv && initialCv.extractionStatus === 'completed' && initialCv.parsedData) {
-        const initialResult = apiService.calculateMatchScore(initialCv, initialJob);
-        setMatchResult(initialResult);
-      } else {
-        setMatchResult(null);
-      }
-    });
+        // Compute initial match if valid
+        if (initialJob && initialCv && initialCv.extractionStatus === 'completed' && initialCv.parsedData) {
+          const initialResult = apiService.calculateMatchScore(initialCv, initialJob);
+          setMatchResult(initialResult);
+        } else {
+          setMatchResult(null);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setErrorMessage('Không thể tải danh sách việc làm hoặc CV. Vui lòng thử lại.');
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [user?.id]);
 
   const currentJob = jobs.find(j => j.id === selectedJobId);

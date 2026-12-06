@@ -1,34 +1,25 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { apiService } from '../../services/api';
-import { Job, CV, MatchScoreBreakdown } from '../../types';
+import { Job, MatchScoreBreakdown } from '../../types';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { JobCard } from '../../components/ui/JobCard';
 import { Button } from '../../components/ui/Button';
 import { Modal } from '../../components/ui/Modal';
 import { SkillBadge, StatusBadge } from '../../components/ui/SkillBadge';
-import { MatchScoreRing } from '../../components/ui/MatchScoreRing';
 import { useAuth } from '../../context/AuthContext';
 import { useJobs, useCandidateCVs, useInvalidateQueries } from '../../hooks/useQueries';
 import {
   Search,
-  MapPin,
-  Briefcase,
-  DollarSign,
-  GraduationCap,
-  Layers,
-  ArrowUpDown,
-  Filter,
   CheckCircle2,
   Sparkles,
-  Building2,
   X,
-  FileText,
-  AlertCircle
+  AlertCircle,
+  Flag
 } from 'lucide-react';
 
 export const JobDiscovery: React.FC = () => {
   const { user } = useAuth();
-  const { invalidateJobs } = useInvalidateQueries();
+  const { invalidateJobs, invalidateApplications, invalidateNotifications } = useInvalidateQueries();
 
   // Filter States
   const [searchQuery, setSearchQuery] = useState('');
@@ -47,7 +38,14 @@ export const JobDiscovery: React.FC = () => {
   const [coverLetter, setCoverLetter] = useState<string>('');
   const [isApplying, setIsApplying] = useState(false);
   const [applySuccess, setApplySuccess] = useState(false);
+  const [applyError, setApplyError] = useState<string | null>(null);
   const [isSeeding, setIsSeeding] = useState(false);
+
+  // Report Job Modal States
+  const [jobToReport, setJobToReport] = useState<Job | null>(null);
+  const [reportReason, setReportReason] = useState('scam');
+  const [reportDetails, setReportDetails] = useState('');
+  const [reportSuccess, setReportSuccess] = useState<string | null>(null);
 
   const hasAutoSeeded = useRef(false);
 
@@ -100,15 +98,22 @@ export const JobDiscovery: React.FC = () => {
     }
   }, [cvs, selectedCvId]);
 
-  // Auto-seed check if DB is empty on first visit
+  // Auto-seed check only when DB has virtually no unfiltered jobs on initial load
   useEffect(() => {
-    if (!isJobsLoading && jobs.length <= 2 && !debouncedSearch && industryFilter === 'all' && !hasAutoSeeded.current) {
+    const noActiveFilters =
+      !debouncedSearch &&
+      industryFilter === 'all' &&
+      locationFilter === 'all' &&
+      jobTypeFilter === 'all' &&
+      experienceFilter === 'all' &&
+      salaryFilter === 'all';
+    if (!isJobsLoading && jobs.length <= 2 && noActiveFilters && !hasAutoSeeded.current) {
       hasAutoSeeded.current = true;
       apiService.seedMultiIndustryJobs()
         .then(() => invalidateJobs())
         .catch(err => console.warn('Auto-seed check notice:', err));
     }
-  }, [jobs.length, isJobsLoading, debouncedSearch, industryFilter, invalidateJobs]);
+  }, [jobs.length, isJobsLoading, debouncedSearch, industryFilter, locationFilter, jobTypeFilter, experienceFilter, salaryFilter, invalidateJobs]);
 
   const primaryCv = useMemo(() => {
     return cvs.find(c => c.isPrimary) || cvs[0] || null;
@@ -168,15 +173,40 @@ export const JobDiscovery: React.FC = () => {
     e.preventDefault();
     if (!selectedJobForApply || !selectedCvId) return;
 
+    setApplyError(null);
     setIsApplying(true);
-    await apiService.applyToJob(selectedJobForApply.id, selectedCvId, coverLetter);
-    setIsApplying(false);
-    setApplySuccess(true);
-    setTimeout(() => {
-      setApplySuccess(false);
-      setSelectedJobForApply(null);
-      setCoverLetter('');
-    }, 1800);
+    try {
+      await apiService.applyToJob(selectedJobForApply.id, selectedCvId, coverLetter);
+      invalidateApplications();
+      invalidateNotifications();
+      setApplySuccess(true);
+      setTimeout(() => {
+        setApplySuccess(false);
+        setSelectedJobForApply(null);
+        setCoverLetter('');
+      }, 1500);
+    } catch (err: any) {
+      const msg = err?.response?.data?.detail || err?.message || 'Không thể nộp đơn ứng tuyển. Vui lòng thử lại.';
+      setApplyError(typeof msg === 'string' ? msg : JSON.stringify(msg));
+    } finally {
+      setIsApplying(false);
+    }
+  };
+
+  const handleReportSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!jobToReport) return;
+    try {
+      const res = await apiService.reportJob(jobToReport.id, reportReason, reportDetails);
+      setReportSuccess(res.message || 'Báo cáo của bạn đã được ghi nhận.');
+      setTimeout(() => {
+        setJobToReport(null);
+        setReportDetails('');
+        setReportSuccess(null);
+      }, 1800);
+    } catch (err: any) {
+      alert(err?.response?.data?.detail || 'Không thể gửi báo cáo lúc này.');
+    }
   };
 
   const selectedJobBreakdown = selectedJobForDetail
@@ -611,23 +641,37 @@ export const JobDiscovery: React.FC = () => {
               </div>
             )}
 
-            <div className="pt-6 border-t border-slate-100 flex items-center justify-end gap-3">
-              <Button
-                variant="outline"
-                onClick={() => setSelectedJobForDetail(null)}
-              >
-                Đóng
-              </Button>
-              <Button
-                variant="lime"
+            <div className="pt-6 border-t border-slate-100 flex items-center justify-between gap-3">
+              <button
+                type="button"
                 onClick={() => {
                   const target = selectedJobForDetail;
                   setSelectedJobForDetail(null);
-                  setSelectedJobForApply(target);
+                  setJobToReport(target);
                 }}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-600 hover:text-rose-700 hover:underline"
               >
-                Ứng tuyển vị trí này
-              </Button>
+                <Flag className="w-3.5 h-3.5" /> Báo cáo tin nghi vấn
+              </button>
+              <div className="flex items-center gap-3">
+                <Button
+                  variant="outline"
+                  onClick={() => setSelectedJobForDetail(null)}
+                >
+                  Đóng
+                </Button>
+                <Button
+                  variant="lime"
+                  onClick={() => {
+                    const target = selectedJobForDetail;
+                    setSelectedJobForDetail(null);
+                    setApplyError(null);
+                    setSelectedJobForApply(target);
+                  }}
+                >
+                  Ứng tuyển vị trí này
+                </Button>
+              </div>
             </div>
           </div>
         )}
@@ -653,6 +697,12 @@ export const JobDiscovery: React.FC = () => {
           </div>
         ) : (
           <form onSubmit={handleApplySubmit} className="space-y-4">
+            {applyError && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{applyError}</span>
+              </div>
+            )}
             <div>
               <label className="block text-xs font-semibold uppercase text-signal-slate mb-1.5">
                 Chọn CV để nộp
@@ -704,6 +754,64 @@ export const JobDiscovery: React.FC = () => {
                 disabled={cvs.length === 0}
               >
                 Xác nhận nộp đơn
+              </Button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      {/* Report Suspicious Job Modal */}
+      <Modal
+        isOpen={!!jobToReport}
+        onClose={() => {
+          setJobToReport(null);
+          setReportSuccess(null);
+        }}
+        title="Báo cáo Tin tuyển dụng Vi phạm / Nghi vấn"
+        subtitle={`${jobToReport?.title} · ${jobToReport?.companyName}`}
+        maxWidth="md"
+      >
+        {reportSuccess ? (
+          <div className="py-6 text-center space-y-2">
+            <CheckCircle2 className="w-12 h-12 text-emerald-500 mx-auto" />
+            <p className="text-sm font-semibold text-signal-navy">{reportSuccess}</p>
+          </div>
+        ) : (
+          <form onSubmit={handleReportSubmit} className="space-y-4">
+            <div>
+              <label className="block text-xs font-semibold uppercase text-signal-slate mb-1.5">
+                Lý do báo cáo
+              </label>
+              <select
+                value={reportReason}
+                onChange={(e) => setReportReason(e.target.value)}
+                className="w-full bg-signal-offwhite text-sm rounded-xl px-4 py-2.5 border border-slate-200 focus:outline-none focus:border-signal-navy"
+              >
+                <option value="scam">Dấu hiệu lừa đảo / nhiệm vụ nạp tiền</option>
+                <option value="illegal_fee">Yêu cầu đặt cọc / đóng phí tuyển dụng</option>
+                <option value="fake_company">Giả mạo doanh nghiệp</option>
+                <option value="inappropriate">Nội dung sai sự thật / không phù hợp</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold uppercase text-signal-slate mb-1.5">
+                Mô tả chi tiết
+              </label>
+              <textarea
+                rows={3}
+                required
+                value={reportDetails}
+                onChange={(e) => setReportDetails(e.target.value)}
+                placeholder="Vui lòng nêu rõ dấu hiệu bất thường để Quản trị viên kiểm tra..."
+                className="w-full bg-signal-offwhite text-sm rounded-xl p-3 border border-slate-200 focus:outline-none focus:border-signal-navy"
+              />
+            </div>
+            <div className="pt-3 border-t border-slate-100 flex justify-end gap-2">
+              <Button type="button" variant="outline" onClick={() => setJobToReport(null)}>
+                Hủy
+              </Button>
+              <Button type="submit" variant="danger">
+                Gửi báo cáo
               </Button>
             </div>
           </form>

@@ -2,7 +2,7 @@ import React from 'react';
 import { MatchScoreBreakdown } from '../../types';
 import { MatchScoreRing } from './MatchScoreRing';
 import { SkillBadge } from './SkillBadge';
-import { Sparkles, AlertCircle, CheckCircle2, TrendingUp, BookOpen } from 'lucide-react';
+import { Sparkles, AlertCircle, CheckCircle2, TrendingUp } from 'lucide-react';
 
 interface SkillGapPanelProps {
   breakdown: MatchScoreBreakdown;

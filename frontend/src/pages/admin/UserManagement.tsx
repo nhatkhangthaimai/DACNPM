@@ -1,78 +1,45 @@
-import React, { useState } from 'react';
-import { User, UserRole } from '../../types';
+import React, { useEffect, useState } from 'react';
+import { Lock, Search, Unlock } from 'lucide-react';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Button } from '../../components/ui/Button';
-import { Search, Lock, Unlock, ShieldCheck, Mail, Phone, Calendar } from 'lucide-react';
+import { DEMO_USERS } from '../../context/AuthContext';
+import { apiService } from '../../services/api';
+import { User } from '../../types';
 
 export const UserManagement: React.FC = () => {
-  const [users, setUsers] = useState<User[]>([
-    {
-      id: 'usr-1',
-      email: 'nguyenvanan.ai@gmail.com',
-      fullName: 'Nguyễn Văn An',
-      phone: '0908 123 456',
-      role: 'candidate',
-      isActive: true,
-      isVerified: true,
-      createdAt: '2026-10-15T10:00:00Z',
-    },
-    {
-      id: 'usr-2',
-      email: 'hr.lead@vng.com.vn',
-      fullName: 'Trần Minh Thu (VNG HR)',
-      phone: '0912 345 678',
-      role: 'recruiter',
-      isActive: true,
-      isVerified: true,
-      createdAt: '2026-10-10T09:00:00Z',
-    },
-    {
-      id: 'usr-3',
-      email: 'talent@fpt.com',
-      fullName: 'Lê Quang Huy (FPT Software)',
-      phone: '0988 111 222',
-      role: 'recruiter',
-      isActive: true,
-      isVerified: true,
-      createdAt: '2026-10-12T11:00:00Z',
-    },
-    {
-      id: 'usr-4',
-      email: 'admin@hiresense.ai',
-      fullName: 'Lê Hoàng Long',
-      phone: '0988 888 888',
-      role: 'admin',
-      isActive: true,
-      isVerified: true,
-      createdAt: '2026-10-01T00:00:00Z',
-    },
-    {
-      id: 'usr-5',
-      email: 'pham.quynh@gmail.com',
-      fullName: 'Phạm Như Quỳnh',
-      phone: '0933 555 777',
-      role: 'candidate',
-      isActive: false, // Locked account example
-      isVerified: true,
-      createdAt: '2026-10-18T14:00:00Z',
-    }
-  ]);
-
+  const [users, setUsers] = useState<User[]>([]);
   const [roleFilter, setRoleFilter] = useState<string>('all');
   const [search, setSearch] = useState('');
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const handleToggleLock = (userId: string) => {
-    setUsers(users.map(u => {
-      if (u.id === userId) {
-        return { ...u, isActive: !u.isActive };
+  useEffect(() => {
+    apiService
+      .getAdminUsers()
+      .then(setUsers)
+      .catch(() => {
+        setUsers(Object.values(DEMO_USERS));
+      });
+  }, []);
+
+  const handleToggleLock = async (userId: string) => {
+    setErrorMsg(null);
+    try {
+      const updated = await apiService.toggleUserActive(userId);
+      setUsers((prev) => prev.map((u) => (u.id === userId ? updated : u)));
+    } catch (err: any) {
+      if (err?.response?.data?.detail) {
+        setErrorMsg(err.response.data.detail);
+      } else {
+        setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, isActive: !u.isActive } : u)));
       }
-      return u;
-    }));
+    }
   };
 
-  const filteredUsers = users.filter(u => {
+  const filteredUsers = users.filter((u) => {
     if (roleFilter !== 'all' && u.role !== roleFilter) return false;
-    if (search && !u.fullName.toLowerCase().includes(search.toLowerCase()) && !u.email.toLowerCase().includes(search.toLowerCase())) return false;
+    if (search && !u.fullName.toLowerCase().includes(search.toLowerCase()) && !u.email.toLowerCase().includes(search.toLowerCase())) {
+      return false;
+    }
     return true;
   });
 
@@ -82,6 +49,12 @@ export const UserManagement: React.FC = () => {
         title="Quản lý Người dùng & Phân quyền"
         subtitle="Quản lý danh sách ứng viên, tài khoản nhà tuyển dụng và kiểm soát trạng thái hoạt động tài khoản."
       />
+
+      {errorMsg && (
+        <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-medium">
+          {errorMsg}
+        </div>
+      )}
 
       {/* Search and Role Filter */}
       <div className="bg-white p-4 sm:p-5 rounded-3xl border border-slate-200/80 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-4">
@@ -130,9 +103,7 @@ export const UserManagement: React.FC = () => {
               {filteredUsers.map((u) => (
                 <tr key={u.id} className="hover:bg-slate-50/50 transition-colors">
                   <td className="py-4 px-6">
-                    <span className="font-heading font-bold text-signal-navy block">
-                      {u.fullName}
-                    </span>
+                    <span className="font-heading font-bold text-signal-navy block">{u.fullName}</span>
                     <span className="text-xs text-signal-slate">{u.email}</span>
                   </td>
                   <td className="py-4 px-6">
@@ -151,9 +122,7 @@ export const UserManagement: React.FC = () => {
                   <td className="py-4 px-6">
                     <span
                       className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold ${
-                        u.isActive
-                          ? 'bg-emerald-50 text-emerald-700'
-                          : 'bg-rose-50 text-rose-700'
+                        u.isActive ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
                       }`}
                     >
                       <span className={`w-1.5 h-1.5 rounded-full ${u.isActive ? 'bg-emerald-500' : 'bg-rose-500'}`} />

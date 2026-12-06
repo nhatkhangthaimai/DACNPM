@@ -1,9 +1,8 @@
 import uuid
 from datetime import datetime, timezone
-from typing import Optional, List
 from sqlalchemy import (
     Column, String, Boolean, Integer, Float, Text, ForeignKey, 
-    DateTime, Enum as SQLEnum, JSON, Table
+    DateTime, JSON
 )
 from sqlalchemy.types import TypeDecorator
 from sqlalchemy.orm import relationship

@@ -1,18 +1,16 @@
-import os
-import logging
-from typing import Dict, Any, List
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from typing import Any, Dict
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
 
+from app.core.audit import log_audit_event
 from app.core.database import get_db
 from app.core.security import get_authenticated_user_payload
-from app.core.audit import log_audit_event
-from app.models.entities import User, CandidateProfile, CV, Application, MatchResult, DataConsent, DataRequest
+from app.core.storage import get_storage_service
+from app.models.entities import Application, CV, DataConsent, User
 from app.schemas.all_schemas import GenericMessageResponse
 
-logger = logging.getLogger("hiresense.privacy")
 router = APIRouter()
 
 
@@ -101,11 +99,14 @@ async def export_my_data(
     if not user:
         raise HTTPException(status_code=404, detail="Không tìm thấy người dùng.")
 
-    # Get CVs
-    cv_res = await db.execute(
-        select(CV).where(CV.candidate_id == user.candidate_profile.id if user.candidate_profile else False)
-    )
-    cvs = cv_res.scalars().all()
+    # Get CVs safely even if user has no CandidateProfile
+    if user.candidate_profile:
+        cv_res = await db.execute(
+            select(CV).where(CV.candidate_id == user.candidate_profile.id)
+        )
+        cvs = cv_res.scalars().all()
+    else:
+        cvs = []
 
     # Get Applications
     app_res = await db.execute(
@@ -192,21 +193,16 @@ async def delete_all_my_data(
     if not user:
         raise HTTPException(status_code=404, detail="Không tìm thấy người dùng.")
 
-    # Delete physical CV files from disk if stored locally
+    # Delete physical CV files from configured storage
     if user.candidate_profile:
         cv_res = await db.execute(
             select(CV).where(CV.candidate_id == user.candidate_profile.id)
         )
         cvs = cv_res.scalars().all()
+        storage = get_storage_service()
         for cv in cvs:
-            if cv.file_url and cv.file_url.startswith("/uploads/"):
-                file_rel = cv.file_url.replace("/uploads/", "")
-                file_path = os.path.join("uploads", file_rel)
-                if os.path.exists(file_path):
-                    try:
-                        os.remove(file_path)
-                    except Exception as e:
-                        logger.warning(f"Could not delete physical CV file {file_path}: {e}")
+            if cv.file_url:
+                await storage.delete_file(cv.file_url.replace("/uploads/", ""))
 
     # Record audit log before deleting user
     await log_audit_event(

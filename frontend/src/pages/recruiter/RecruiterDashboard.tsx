@@ -6,17 +6,12 @@ import { PageHeader } from '../../components/layout/PageHeader';
 import { StatCard } from '../../components/ui/StatCard';
 import { Button } from '../../components/ui/Button';
 import { StatusBadge } from '../../components/ui/SkillBadge';
-import { MatchScoreRing } from '../../components/ui/MatchScoreRing';
 import {
   Briefcase,
   Users,
-  CheckCircle2,
   Clock,
   Plus,
-  ArrowRight,
-  TrendingUp,
   Sparkles,
-  Building2
 } from 'lucide-react';
 import {
   BarChart,
@@ -44,7 +39,12 @@ export const RecruiterDashboard: React.FC = () => {
   const openJobs = jobs.filter(j => j.status === 'published');
   const pendingJobs = jobs.filter(j => j.status === 'pending_approval');
 
-  // Chart data
+  const highMatchApps = applications.filter(a => (a.matchScore ?? 0) >= 85);
+  const avgMatchScore = applications.length > 0
+    ? Math.round(applications.reduce((acc, a) => acc + (a.matchScore ?? 0), 0) / applications.length)
+    : 0;
+
+  // Chart data computed from real applications
   const pipelineData = [
     { name: 'Mới nộp', count: applications.filter(a => a.status === 'submitted').length },
     { name: 'Đang duyệt', count: applications.filter(a => a.status === 'reviewing').length },
@@ -53,10 +53,10 @@ export const RecruiterDashboard: React.FC = () => {
   ];
 
   const scoreDistribution = [
-    { name: 'Xuất sắc (>85%)', value: 4, color: '#C9F16A' },
-    { name: 'Khá (70-85%)', value: 6, color: '#68DCC5' },
-    { name: 'Trung bình (50-70%)', value: 3, color: '#FFCE7D' },
-    { name: 'Cần bổ sung (<50%)', value: 1, color: '#FF876D' },
+    { name: 'Xuất sắc (>=85%)', value: applications.filter(a => (a.matchScore ?? 0) >= 85).length, color: '#C9F16A' },
+    { name: 'Khá (70-84%)', value: applications.filter(a => (a.matchScore ?? 0) >= 70 && (a.matchScore ?? 0) < 85).length, color: '#68DCC5' },
+    { name: 'Trung bình (50-69%)', value: applications.filter(a => (a.matchScore ?? 0) >= 50 && (a.matchScore ?? 0) < 70).length, color: '#FFCE7D' },
+    { name: 'Cần bổ sung (<50%)', value: applications.filter(a => (a.matchScore ?? 0) < 50).length, color: '#FF876D' },
   ];
 
   return (
@@ -93,16 +93,16 @@ export const RecruiterDashboard: React.FC = () => {
           variant="navy"
         />
         <StatCard
-          title="Ứng viên chất lượng cao (>85%)"
-          value="4"
+          title="Ứng viên chất lượng cao (>=85%)"
+          value={highMatchApps.length}
           subtitle="Sẵn sàng gửi lời mời phỏng vấn"
           icon={Sparkles}
           variant="lime"
         />
         <StatCard
-          title="Thời gian xử lý TB"
-          value="1.8 ngày"
-          subtitle="Nhanh hơn 60% nhờ AI"
+          title="Điểm tương thích TB"
+          value={applications.length > 0 ? `${avgMatchScore}%` : '--'}
+          subtitle="Trung bình các hồ sơ đã nộp"
           icon={Clock}
           variant="white"
         />

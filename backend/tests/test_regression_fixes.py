@@ -1,0 +1,233 @@
+import os
+import fitz
+import pytest
+from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.future import select
+
+from app.core.config import settings
+from app.core.security import create_access_token
+from app.models.entities import CV, Job, JobSkill, MatchResult, Skill, UserRole
+
+
+def _build_pdf_bytes(text: str) -> bytes:
+    doc = fitz.open()
+    page = doc.new_page()
+    page.insert_text((50, 72), text)
+    return doc.write()
+
+
+@pytest.mark.anyio
+class TestRegressionAndQualityFixes:
+    """Validates security, cache invalidation, deduplication, and multi-industry fixes."""
+
+    async def test_cv_upload_primary_uniqueness_and_physical_delete(
+        self, client: AsyncClient, db_session: AsyncSession
+    ):
+        pdf1 = _build_pdf_bytes("Nguyen Van A\nEmail: a@example.com\nKỹ năng: Python, FastAPI, Docker\nKinh nghiệm: 3 năm")
+        pdf2 = _build_pdf_bytes("Nguyen Van A\nEmail: a@example.com\nKỹ năng: Python, FastAPI, PostgreSQL\nKinh nghiệm: 4 năm")
+
+        res1 = await client.post(
+            "/api/v1/cvs/upload",
+            files={"file": ("cv_first.pdf", pdf1, "application/pdf")},
+            data={"candidate_id": "test-cand-1"},
+        )
+        assert res1.status_code == 200
+        cv1 = res1.json()
+        assert cv1["is_primary"] is True
+
+        res2 = await client.post(
+            "/api/v1/cvs/upload",
+            files={"file": ("cv_second.pdf", pdf2, "application/pdf")},
+            data={"candidate_id": "test-cand-1"},
+        )
+        assert res2.status_code == 200
+        cv2 = res2.json()
+        assert cv2["is_primary"] is True
+
+        # Previous CV must have been demoted to non-primary
+        get_cv1 = await client.get(f"/api/v1/cvs/{cv1['id']}")
+        assert get_cv1.status_code == 200
+        assert get_cv1.json()["is_primary"] is False
+
+        # Delete second CV and assert physical file removed from isolated UPLOAD_DIR
+        saved_rel = cv2["file_url"].replace("/uploads/", "")
+        saved_disk_path = os.path.join(settings.UPLOAD_DIR, saved_rel)
+        assert os.path.exists(saved_disk_path)
+
+        del_res = await client.delete(f"/api/v1/cvs/{cv2['id']}")
+        assert del_res.status_code == 200
+        assert del_res.json()["status"] == "success"
+        assert not os.path.exists(saved_disk_path)
+
+    async def test_cv_parsed_data_edit_invalidates_match_cache(
+        self, client: AsyncClient, db_session: AsyncSession
+    ):
+        cv = CV(
+            id="cv-cache-inv-1",
+            candidate_id="test-cand-1",
+            file_name="cache_inv.pdf",
+            file_url="/uploads/cache_inv.pdf",
+            file_size=512,
+            mime_type="application/pdf",
+            extraction_status="completed",
+            parsed_data={"full_name": "Test User", "hard_skills": ["Python"], "experience": []},
+        )
+        db_session.add(cv)
+        await db_session.commit()
+
+        match_res = await client.post(
+            "/api/v1/matching/calculate",
+            json={"cv_id": "cv-cache-inv-1", "job_id": "test-job-1"},
+        )
+        assert match_res.status_code == 200
+
+        # Confirm cached row exists
+        cached = (await db_session.execute(select(MatchResult).where(MatchResult.cv_id == "cv-cache-inv-1"))).scalars().first()
+        assert cached is not None
+
+        # Edit parsed skills -> cache row must be invalidated
+        upd_res = await client.put(
+            "/api/v1/cvs/cv-cache-inv-1/parsed-data",
+            json={"hard_skills": ["Python", "FastAPI", "PostgreSQL", "Docker"]},
+        )
+        assert upd_res.status_code == 200
+
+        cached_after = (await db_session.execute(select(MatchResult).where(MatchResult.cv_id == "cv-cache-inv-1"))).scalars().first()
+        assert cached_after is None
+
+    async def test_non_it_matching_uses_job_skills_not_python_fallback(
+        self, client: AsyncClient, db_session: AsyncSession
+    ):
+        sk_acc = Skill(id="sk-acc-1", name="Kế toán tổng hợp", normalized_name="kế toán tổng hợp", category="hard")
+        sk_misa = Skill(id="sk-acc-2", name="MISA", normalized_name="misa", category="hard")
+        job = Job(
+            id="job-acc-1",
+            company_id="test-comp-1",
+            title="Chuyên viên Tài chính",
+            description="Lập báo cáo thu chi và quyết toán nội bộ.",
+            requirements="Cẩn thận, trung thực.",
+            job_type="full_time",
+            location="Hà Nội",
+            status="published",
+        )
+        db_session.add_all([sk_acc, sk_misa, job])
+        await db_session.flush()
+        db_session.add_all([
+            JobSkill(job_id="job-acc-1", skill_id="sk-acc-1", is_required=True, importance_weight=1.0),
+            JobSkill(job_id="job-acc-1", skill_id="sk-acc-2", is_required=True, importance_weight=1.0),
+        ])
+        cv = CV(
+            id="cv-acc-1",
+            candidate_id="test-cand-1",
+            file_name="ke_toan.pdf",
+            file_url="/uploads/ke_toan.pdf",
+            file_size=500,
+            mime_type="application/pdf",
+            extraction_status="completed",
+            parsed_data={"full_name": "Trần Thu Hà", "hard_skills": ["Kế toán tổng hợp", "MISA"], "experience": [{"job_title": "Kế toán"}]},
+        )
+        db_session.add(cv)
+        await db_session.commit()
+
+        res = await client.post("/api/v1/matching/calculate", json={"cv_id": "cv-acc-1", "job_id": "job-acc-1"})
+        assert res.status_code == 200
+        body = res.json()
+        assert body["hard_skills_score"] == 100.0
+        assert "Python" not in body["missing_required_skills"]
+
+    async def test_job_update_syncs_skills_and_rbac_blocks_candidate(self, client: AsyncClient):
+        cand_token = create_access_token(subject="test-cand-1", role=UserRole.CANDIDATE)
+        rec_token = create_access_token(subject="test-rec-1", role=UserRole.RECRUITER)
+
+        # Candidate blocked from creating/editing jobs
+        forbidden_create = await client.post(
+            "/api/v1/jobs",
+            headers={"Authorization": f"Bearer {cand_token}"},
+            json={
+                "title": "Fake Job",
+                "description": "desc",
+                "requirements": "req",
+                "location": "Hà Nội",
+            },
+        )
+        assert forbidden_create.status_code == 403
+
+        # Recruiter/Admin update syncs required_skills
+        upd_res = await client.put(
+            "/api/v1/jobs/test-job-1",
+            headers={"Authorization": f"Bearer {rec_token}"},
+            json={"required_skills": ["Python", "Redis", "Kubernetes"]},
+        )
+        assert upd_res.status_code == 200
+        assert "Kubernetes" in upd_res.json()["required_skills"]
+
+    async def test_duplicate_application_blocked_and_candidate_profile_persists(
+        self, client: AsyncClient, db_session: AsyncSession
+    ):
+        cand_token = create_access_token(subject="test-cand-1", role=UserRole.CANDIDATE)
+        headers = {"Authorization": f"Bearer {cand_token}"}
+
+        cv = CV(
+            id="cv-app-dup-1",
+            candidate_id="test-cand-1",
+            file_name="app_dup.pdf",
+            file_url="/uploads/app_dup.pdf",
+            file_size=500,
+            mime_type="application/pdf",
+            extraction_status="completed",
+            parsed_data={"full_name": "Nguyễn Văn An", "hard_skills": ["Python"]},
+        )
+        db_session.add(cv)
+        await db_session.commit()
+
+        r1 = await client.post(
+            "/api/v1/applications",
+            headers=headers,
+            json={"job_id": "test-job-1", "cv_id": "cv-app-dup-1", "cover_letter": "Xin chào"},
+        )
+        assert r1.status_code == 200
+        assert r1.json()["match_breakdown"] is not None
+
+        r2 = await client.post(
+            "/api/v1/applications",
+            headers=headers,
+            json={"job_id": "test-job-1", "cv_id": "cv-app-dup-1", "cover_letter": "Nộp lại"},
+        )
+        assert r2.status_code == 400
+
+        # Candidate cannot self-offer via PUT status -> 403
+        app_id = r1.json()["id"]
+        bad_status = await client.put(
+            f"/api/v1/applications/{app_id}/status",
+            headers=headers,
+            json={"status": "offered"},
+        )
+        assert bad_status.status_code == 403
+
+        # Profile GET/PUT
+        prof_put = await client.put(
+            "/api/v1/auth/profile",
+            headers=headers,
+            json={"title": "Staff Python Engineer", "location": "Đà Nẵng", "expected_salary": 45000000},
+        )
+        assert prof_put.status_code == 200
+        assert prof_put.json()["title"] == "Staff Python Engineer"
+        assert prof_put.json()["location"] == "Đà Nẵng"
+
+    async def test_admin_stats_audit_and_recruiter_data_export_without_profile(self, client: AsyncClient):
+        admin_token = create_access_token(subject="test-admin-1", role=UserRole.ADMIN)
+        rec_token = create_access_token(subject="test-rec-1", role=UserRole.RECRUITER)
+
+        stats_res = await client.get("/api/v1/admin/stats", headers={"Authorization": f"Bearer {admin_token}"})
+        assert stats_res.status_code == 200
+        assert stats_res.json()["total_users"] >= 3
+
+        logs_res = await client.get("/api/v1/admin/audit-logs", headers={"Authorization": f"Bearer {admin_token}"})
+        assert logs_res.status_code == 200
+        assert isinstance(logs_res.json(), list)
+
+        # Recruiter has no CandidateProfile -> privacy export must still succeed cleanly!
+        export_res = await client.get("/api/v1/privacy/export-data", headers={"Authorization": f"Bearer {rec_token}"})
+        assert export_res.status_code == 200
+        assert export_res.json()["cv_documents"] == []
