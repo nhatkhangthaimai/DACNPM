@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import axios from 'axios';
-import { API_BASE_URL } from '../services/api';
+import { API_BASE_URL, warmupBackend } from '../services/api';
 import { User, UserRole } from '../types';
 
 export const IS_DEMO_ALLOWED = import.meta.env.VITE_ENABLE_DEMO_MODE !== 'false';
@@ -14,7 +14,7 @@ interface AuthContextType {
   isDemoAllowed: boolean;
   authError: string | null;
   clearAuthError: () => void;
-  login: (email: string, password: string, selectedRole?: UserRole) => Promise<boolean>;
+  login: (email: string, password: string, selectedRole?: UserRole, allowDemoFallback?: boolean) => Promise<boolean>;
   registerCandidate: (data: {
     email: string;
     fullName: string;
@@ -115,15 +115,53 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     localStorage.setItem('hiresense_demo_mode', String(isDemoMode));
   }, [isDemoMode]);
 
-  const login = async (email: string, password: string, selectedRole?: UserRole): Promise<boolean> => {
+  useEffect(() => {
+    warmupBackend();
+    const handleAuthExpired = () => {
+      setUser(null);
+      setToken(null);
+      setIsDemoMode(false);
+      setAuthError('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
+    };
+    window.addEventListener('hiresense:auth-expired', handleAuthExpired);
+    return () => window.removeEventListener('hiresense:auth-expired', handleAuthExpired);
+  }, []);
+
+  const isTransientColdStartError = (err: any): boolean => {
+    const status = err?.response?.status;
+    return !err?.response || err?.code === 'ECONNABORTED' || [502, 503, 504].includes(status);
+  };
+
+  const formatAuthError = (err: any, fallbackMsg: string): string => {
+    if (isTransientColdStartError(err)) {
+      return 'Không thể kết nối máy chủ Backend (nếu đang dùng Render Free, máy chủ có thể cần 30–60 giây để khởi động lại). Vui lòng đợi vài giây rồi thử lại.';
+    }
+    const detail = err?.response?.data?.detail;
+    return typeof detail === 'string' && detail.trim() ? detail : fallbackMsg;
+  };
+
+  const postAuthWithRetry = async (path: string, payload: Record<string, any>) => {
+    try {
+      return await axios.post(`${API_BASE_URL}${path}`, payload, { timeout: 45000 });
+    } catch (err: any) {
+      if (isTransientColdStartError(err)) {
+        await new Promise((resolve) => setTimeout(resolve, 2500));
+        return await axios.post(`${API_BASE_URL}${path}`, payload, { timeout: 45000 });
+      }
+      throw err;
+    }
+  };
+
+  const login = async (
+    email: string,
+    password: string,
+    selectedRole?: UserRole,
+    allowDemoFallback = false
+  ): Promise<boolean> => {
     setAuthError(null);
     const cleanEmail = email.trim().toLowerCase();
     try {
-      const res = await axios.post(
-        `${API_BASE_URL}/auth/login`,
-        { email: cleanEmail, password },
-        { timeout: 8000 }
-      );
+      const res = await postAuthWithRetry('/auth/login', { email: cleanEmail, password });
 
       if (res.data && res.data.access_token) {
         const data = res.data;
@@ -142,9 +180,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return true;
       }
     } catch (err: any) {
-      // Only fall back to Demo mode when backend is unreachable (no HTTP response),
-      // NEVER bypass explicit 401/403 authentication rejections from the server!
-      if (!err.response && IS_DEMO_ALLOWED) {
+      // Fall back to offline Demo mode only when explicitly triggered (1-Click Demo) and backend is unreachable.
+      if (allowDemoFallback && !err.response && IS_DEMO_ALLOWED) {
         const roleToUse: UserRole =
           selectedRole ||
           (cleanEmail.includes('admin')
@@ -162,8 +199,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setIsDemoMode(true);
         return true;
       }
-      const detail = err.response?.data?.detail || err.message || 'Email hoặc mật khẩu không chính xác.';
-      setAuthError(typeof detail === 'string' ? detail : 'Email hoặc mật khẩu không chính xác.');
+      setAuthError(formatAuthError(err, 'Email hoặc mật khẩu không chính xác.'));
       return false;
     }
 
@@ -180,17 +216,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }): Promise<boolean> => {
     setAuthError(null);
     try {
-      const res = await axios.post(
-        `${API_BASE_URL}/auth/register/candidate`,
-        {
-          email: data.email.trim(),
-          password: data.password || 'password123',
-          full_name: data.fullName.trim(),
-          phone: data.phone?.trim() || null,
-          title: data.title?.trim() || null,
-        },
-        { timeout: 8000 }
-      );
+      const res = await postAuthWithRetry('/auth/register/candidate', {
+        email: data.email.trim(),
+        password: data.password || 'password123',
+        full_name: data.fullName.trim(),
+        phone: data.phone?.trim() || null,
+        title: data.title?.trim() || null,
+      });
 
       if (res.data && res.data.access_token) {
         const ret = res.data;
@@ -210,8 +242,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return true;
       }
     } catch (err: any) {
-      const detail = err.response?.data?.detail || err.message || 'Đăng ký tài khoản ứng viên thất bại.';
-      setAuthError(typeof detail === 'string' ? detail : 'Đăng ký tài khoản ứng viên thất bại.');
+      setAuthError(formatAuthError(err, 'Đăng ký tài khoản ứng viên thất bại.'));
       return false;
     }
     return false;
@@ -226,17 +257,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }): Promise<boolean> => {
     setAuthError(null);
     try {
-      const res = await axios.post(
-        `${API_BASE_URL}/auth/register/recruiter`,
-        {
-          email: data.email.trim(),
-          password: data.password || 'password123',
-          full_name: data.fullName.trim(),
-          company_name: data.companyName.trim(),
-          phone: data.phone?.trim() || null,
-        },
-        { timeout: 8000 }
-      );
+      const res = await postAuthWithRetry('/auth/register/recruiter', {
+        email: data.email.trim(),
+        password: data.password || 'password123',
+        full_name: data.fullName.trim(),
+        company_name: data.companyName.trim(),
+        phone: data.phone?.trim() || null,
+      });
 
       if (res.data && res.data.access_token) {
         const ret = res.data;
@@ -256,8 +283,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return true;
       }
     } catch (err: any) {
-      const detail = err.response?.data?.detail || err.message || 'Đăng ký tài khoản nhà tuyển dụng thất bại.';
-      setAuthError(typeof detail === 'string' ? detail : 'Đăng ký tài khoản nhà tuyển dụng thất bại.');
+      setAuthError(formatAuthError(err, 'Đăng ký tài khoản nhà tuyển dụng thất bại.'));
       return false;
     }
     return false;
@@ -265,22 +291,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const forgotPassword = async (email: string): Promise<{ success: boolean; message: string }> => {
     try {
-      const res = await axios.post(`${API_BASE_URL}/auth/forgot-password`, { email });
+      const res = await postAuthWithRetry('/auth/forgot-password', { email });
       return { success: true, message: res.data?.message || 'Yêu cầu đặt lại mật khẩu đã được xử lý.' };
     } catch (err: any) {
-      return { success: false, message: err.response?.data?.detail || 'Không thể gửi yêu cầu đặt lại mật khẩu.' };
+      return { success: false, message: formatAuthError(err, 'Không thể gửi yêu cầu đặt lại mật khẩu.') };
     }
   };
 
   const resetPassword = async (resetToken: string, newPassword: string): Promise<{ success: boolean; message: string }> => {
     try {
-      const res = await axios.post(`${API_BASE_URL}/auth/reset-password`, {
+      const res = await postAuthWithRetry('/auth/reset-password', {
         token: resetToken,
         new_password: newPassword,
       });
       return { success: true, message: res.data?.message || 'Mật khẩu đã được cập nhật thành công.' };
     } catch (err: any) {
-      return { success: false, message: err.response?.data?.detail || 'Mã xác nhận không hợp lệ hoặc đã hết hạn.' };
+      return { success: false, message: formatAuthError(err, 'Mã xác nhận không hợp lệ hoặc đã hết hạn.') };
     }
   };
 

@@ -1,7 +1,8 @@
 import os
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from app.core.config import settings
 from app.api.v1.api import api_router
@@ -117,13 +118,20 @@ async def lifespan(app: FastAPI):
     os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
     # Attempt to create tables on startup if database is available
     try:
+        if "postgresql" in settings.DATABASE_URL:
+            from sqlalchemy import text
+            import app.models.entities as entities_mod
+            try:
+                async with engine.connect() as ext_conn:
+                    autocommit_conn = await ext_conn.execution_options(isolation_level="AUTOCOMMIT")
+                    await autocommit_conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector;"))
+                    entities_mod.PGVECTOR_EXT_AVAILABLE = True
+            except Exception as e:
+                # Never poison the schema-creation transaction if pgvector extension isn't installed
+                entities_mod.PGVECTOR_EXT_AVAILABLE = False
+                print(f"[HireSense AI] Vector extension notice (using JSON fallback): {e}")
+
         async with engine.begin() as conn:
-            if "postgresql" in settings.DATABASE_URL:
-                from sqlalchemy import text
-                try:
-                    await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector;"))
-                except Exception as e:
-                    print(f"[HireSense AI] Vector extension notice: {e}")
             await conn.run_sync(Base.metadata.create_all)
         print("[HireSense AI] Database tables verified successfully.")
 
@@ -155,19 +163,29 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# CORS Middleware
+# CORS Middleware (never mix literal "*" with allow_credentials=True)
+cors_origins = settings.BACKEND_CORS_ORIGINS if isinstance(settings.BACKEND_CORS_ORIGINS, list) else []
+explicit_cors_origins = [origin for origin in cors_origins if origin != "*"]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.BACKEND_CORS_ORIGINS if isinstance(settings.BACKEND_CORS_ORIGINS, list) else ["*"],
-    allow_origin_regex=r".*",
+    allow_origins=explicit_cors_origins,
+    allow_origin_regex=r"https?://.*",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
+
+@app.exception_handler(Exception)
+async def global_exception_handler(_request: Request, exc: Exception):
+    """Ensure unhandled server errors stay inside CORSMiddleware with JSON details."""
+    detail = f"Lỗi máy chủ nội bộ: {str(exc)[:200]}" if settings.DEBUG else "Lỗi máy chủ nội bộ. Vui lòng thử lại sau."
+    return JSONResponse(status_code=500, content={"detail": detail})
+
+
 # Mount Static Uploads
-if os.path.exists(settings.UPLOAD_DIR):
-    app.mount("/uploads", StaticFiles(directory=settings.UPLOAD_DIR), name="uploads")
+os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
+app.mount("/uploads", StaticFiles(directory=settings.UPLOAD_DIR), name="uploads")
 
 # Include API v1 Router
 app.include_router(api_router, prefix=settings.API_V1_STR)

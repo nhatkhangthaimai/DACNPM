@@ -50,7 +50,7 @@ export const LoginPage: React.FC = () => {
     setIsLoading(true);
     clearAuthError();
 
-    const ok = await login(cred.email, 'password123', role);
+    const ok = await login(cred.email, 'password123', role, true);
     setIsLoading(false);
 
     if (ok) {

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { Button } from '../../components/ui/Button';
@@ -13,6 +13,11 @@ export const RegisterCandidatePage: React.FC = () => {
   const [title, setTitle] = useState('');
   const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+
+  useEffect(() => {
+    clearAuthError();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -154,7 +159,7 @@ export const RegisterCandidatePage: React.FC = () => {
               className="w-full mt-4"
               icon={<ArrowRight className="w-4 h-4 text-signal-navy" />}
             >
-              Hoàn tất Đăng ký Ứng viên
+              {isLoading ? 'Đang kết nối máy chủ...' : 'Hoàn tất Đăng ký Ứng viên'}
             </Button>
           </form>
         </div>

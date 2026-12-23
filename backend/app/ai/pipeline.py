@@ -31,7 +31,7 @@ from app.core.config import settings
 # Configure Gemini if key is provided and SDK is installed
 if genai and settings.GEMINI_API_KEY and settings.GEMINI_API_KEY != "your_gemini_api_key_here":
     try:
-        genai.configure(api_key=settings.GEMINI_API_KEY, transport="rest")
+        genai.configure(api_key=settings.GEMINI_API_KEY)
     except Exception as e:
         print(f"[Gemini Config] Notice: {e}")
 
@@ -656,9 +656,13 @@ def extract_image_cv(file_bytes: bytes, file_name: str) -> Tuple[str, bool, str]
     )
 
     if genai and has_valid_key:
-        try:
-            model = genai.GenerativeModel(settings.GEMINI_MODEL)
-            prompt = """
+        vision_models = list(dict.fromkeys([
+            m for m in [settings.GEMINI_MODEL, "gemini-3.5-flash-lite", "gemini-3.5-flash"] if m
+        ]))
+        for model_name in vision_models:
+            try:
+                model = genai.GenerativeModel(model_name)
+                prompt = """
             Bạn là Chuyên gia AI Phân tích CV & Nhận diện Tài liệu Tuyển dụng (HireSense AI Vision Engine).
             Hãy đọc kỹ toàn bộ văn bản trong bức ảnh này (hỗ trợ cả tiếng Việt có dấu và tiếng Anh).
 
@@ -674,20 +678,20 @@ def extract_image_cv(file_bytes: bytes, file_name: str) -> Tuple[str, bool, str]
             3. Nếu ảnh bị mờ hoàn toàn, không có chữ, hoặc không phải là CV, hãy trả về đúng từ khóa:
                ERROR: IMAGE_UNREADABLE
             """
-            response = model.generate_content([image, prompt], request_options={"timeout": 10.0})
-            resp_text = response.text.strip() if response and response.text else ""
+                response = model.generate_content([image, prompt], request_options={"timeout": 20.0})
+                resp_text = response.text.strip() if response and response.text else ""
 
-            if not resp_text or "ERROR: IMAGE_UNREADABLE" in resp_text:
-                return "", False, "Hình ảnh CV bị mờ hoặc không chứa nội dung văn bản có thể đọc được. Vui lòng chụp rõ nét hơn hoặc tải file PDF/DOCX."
+                if not resp_text or "ERROR: IMAGE_UNREADABLE" in resp_text:
+                    return "", False, "Hình ảnh CV bị mờ hoặc không chứa nội dung văn bản có thể đọc được. Vui lòng chụp rõ nét hơn hoặc tải file PDF/DOCX."
 
-            cleaned = clean_and_normalize_text(resp_text)
-            if len(cleaned) < 30:
-                return "", False, "Hình ảnh CV chứa quá ít văn bản để phân tích. Vui lòng chọn ảnh CV đầy đủ thông tin."
+                cleaned = clean_and_normalize_text(resp_text)
+                if len(cleaned) < 30:
+                    return "", False, "Hình ảnh CV chứa quá ít văn bản để phân tích. Vui lòng chọn ảnh CV đầy đủ thông tin."
 
-            return cleaned, True, ""
-        except Exception as e:
-            print(f"[Gemini Vision OCR Error]: {e}")
-            # Fall through if Gemini API returns error
+                return cleaned, True, ""
+            except Exception as e:
+                print(f"[Gemini Vision OCR Error ({model_name})]: {e}")
+                continue
 
     # If Gemini Vision is unavailable, do not fake hallucinated CV data
     return "", False, "Không thể đọc nội dung văn bản từ hình ảnh CV khi không có dịch vụ AI Vision. Vui lòng đảm bảo ảnh chụp rõ nét hoặc tải lên file PDF/DOCX."
@@ -806,11 +810,15 @@ def generate_embedding(text: str, fast: bool = False) -> Optional[List[float]]:
     # Try live Gemini embedding if configured and fast mode is False
     if not fast and genai and settings.GEMINI_API_KEY and settings.GEMINI_API_KEY != "your_gemini_api_key_here":
         try:
-            result = genai.embed_content(
-                model=settings.EMBEDDING_MODEL,
-                content=cleaned_text,
-                task_type="retrieval_document"
-            )
+            embed_kwargs: Dict[str, Any] = {
+                "model": settings.EMBEDDING_MODEL,
+                "content": cleaned_text,
+                "task_type": "retrieval_document",
+                "request_options": {"timeout": 8.0},
+            }
+            if "gemini-embedding" in settings.EMBEDDING_MODEL:
+                embed_kwargs["output_dimensionality"] = 768
+            result = genai.embed_content(**embed_kwargs)
             emb = result.get("embedding")
             if emb:
                 return emb[:768]
@@ -1005,7 +1013,7 @@ async def gemini_extract_structured_cv(raw_text: str) -> Dict[str, Any]:
         return fallback_res
 
     # Candidate models to try in sequence
-    model_candidates = [settings.GEMINI_MODEL, "gemini-1.5-flash", "gemini-2.5-flash"]
+    model_candidates = [settings.GEMINI_MODEL, "gemini-3.5-flash-lite", "gemini-3.5-flash"]
     # De-duplicate candidate list
     model_candidates = list(dict.fromkeys([m for m in model_candidates if m]))
 
@@ -1069,7 +1077,14 @@ async def gemini_extract_structured_cv(raw_text: str) -> Dict[str, Any]:
                 "missing_fields": [string]
             }}
             """
-            response = await asyncio.wait_for(asyncio.to_thread(model.generate_content, prompt), timeout=12.0)
+            response = await asyncio.wait_for(
+                asyncio.to_thread(
+                    model.generate_content,
+                    prompt,
+                    request_options={"timeout": 12.0},
+                ),
+                timeout=15.0,
+            )
             text = response.text.strip()
             if text.startswith("```json"):
                 text = text[7:]

@@ -7,7 +7,8 @@ from sqlalchemy.future import select
 
 from app.core.config import settings
 from app.core.security import create_access_token
-from app.models.entities import CV, Job, JobSkill, MatchResult, Skill, UserRole
+from app.models.entities import CV, CompatVector, Job, JobSkill, MatchResult, Skill, UserRole
+import app.models.entities as entities_mod
 
 
 def _build_pdf_bytes(text: str) -> bytes:
@@ -231,3 +232,35 @@ class TestRegressionAndQualityFixes:
         export_res = await client.get("/api/v1/privacy/export-data", headers={"Authorization": f"Bearer {rec_token}"})
         assert export_res.status_code == 200
         assert export_res.json()["cv_documents"] == []
+
+    async def test_cors_and_pgvector_fallback_for_cloud_render(self, client: AsyncClient):
+        from sqlalchemy.dialects import postgresql
+        pg_dialect = postgresql.dialect()
+        vec_type = CompatVector()
+
+        original_flag = entities_mod.PGVECTOR_EXT_AVAILABLE
+        try:
+            entities_mod.PGVECTOR_EXT_AVAILABLE = False
+            fallback_col = vec_type.load_dialect_impl(pg_dialect)
+            col_name = fallback_col.__class__.__name__.upper()
+            assert "JSON" in col_name and "VECTOR" not in col_name
+        finally:
+            entities_mod.PGVECTOR_EXT_AVAILABLE = original_flag
+
+        # Verify CORS preflight echoes HTTPS Render origin cleanly with credentials enabled
+        origin = "https://hiresense-frontend-test.onrender.com"
+        preflight = await client.options(
+            "/api/v1/auth/register/candidate",
+            headers={
+                "Origin": origin,
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "content-type,authorization",
+            },
+        )
+        assert preflight.status_code == 200
+        assert preflight.headers.get("access-control-allow-origin") == origin
+        assert preflight.headers.get("access-control-allow-credentials") == "true"
+
+        health = await client.get("/health")
+        assert health.status_code == 200
+        assert health.json()["storage"] == "writable"

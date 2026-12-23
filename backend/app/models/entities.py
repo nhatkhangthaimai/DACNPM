@@ -14,14 +14,16 @@ try:
 except ImportError:
     HAS_PGVECTOR = False
 
+PGVECTOR_EXT_AVAILABLE = HAS_PGVECTOR
+
 
 class CompatVector(TypeDecorator):
-    """Compatible vector type: uses pgvector.Vector(768) on PostgreSQL, JSON on SQLite."""
+    """Compatible vector type: uses pgvector.Vector(768) on PostgreSQL when extension exists, JSON otherwise."""
     impl = JSON
     cache_ok = True
 
     def load_dialect_impl(self, dialect):
-        if dialect.name == "postgresql" and HAS_PGVECTOR:
+        if dialect.name == "postgresql" and HAS_PGVECTOR and PGVECTOR_EXT_AVAILABLE:
             return dialect.type_descriptor(Vector(768))
         return dialect.type_descriptor(JSON())
 

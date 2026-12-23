@@ -22,18 +22,52 @@ export const API_BASE_URL =
       : `${rawApiUrl.replace(/\/+$/, '')}/api/v1`
     : '/api/v1';
 
+export const BACKEND_HEALTH_URL = API_BASE_URL.startsWith('https://')
+  ? API_BASE_URL.replace(/\/api\/v1$/, '/health')
+  : '/health';
+
+let warmupPromise: Promise<void> | null = null;
+
+/** Wake up remote free-tier backend (e.g. Render spin-down) early while user reads/types. */
+export const warmupBackend = (): Promise<void> => {
+  if (!warmupPromise) {
+    warmupPromise = axios
+      .get(BACKEND_HEALTH_URL, { timeout: 65000 })
+      .then(() => undefined)
+      .catch(() => {
+        warmupPromise = null;
+      });
+  }
+  return warmupPromise;
+};
+
 export const apiClient = axios.create({
   baseURL: API_BASE_URL,
-  timeout: 60000, // 60s for AI extraction pipeline
+  timeout: 65000, // Allow cold-start + AI extraction pipeline
 });
 
 apiClient.interceptors.request.use((config) => {
   const token = localStorage.getItem('hiresense_token');
-  if (token) {
+  // Never send synthetic demo tokens (jwt_*) to backend JWT verification
+  if (token && !token.startsWith('jwt_')) {
     config.headers.Authorization = `Bearer ${token}`;
   }
   return config;
 });
+
+apiClient.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    const token = localStorage.getItem('hiresense_token') || '';
+    if (error?.response?.status === 401 && token && !token.startsWith('jwt_')) {
+      localStorage.removeItem('hiresense_token');
+      localStorage.removeItem('hiresense_user');
+      localStorage.removeItem('hiresense_demo_mode');
+      window.dispatchEvent(new CustomEvent('hiresense:auth-expired'));
+    }
+    return Promise.reject(error);
+  }
+);
 
 // Helper: check if running in offline/sandbox demo session (synthetic token, not a real backend JWT)
 const isDemoSession = (): boolean => {
@@ -499,7 +533,9 @@ export const apiService = {
       return cv;
     } catch (apiErr: any) {
       let detailMsg = 'Không thể kết nối đến máy chủ Backend AI. Vui lòng kiểm tra lại dịch vụ Backend.';
-      if (apiErr.code === 'ECONNABORTED' || apiErr.message?.includes('timeout')) {
+      if (apiErr.response?.status === 401) {
+        detailMsg = 'Phiên đăng nhập đã hết hạn hoặc chưa hợp lệ. Vui lòng đăng nhập lại tài khoản thật để tải CV.';
+      } else if (apiErr.code === 'ECONNABORTED' || apiErr.message?.includes('timeout')) {
         detailMsg = 'Hệ thống AI xử lý tệp quá thời gian chờ (timeout). Vui lòng thử lại.';
       } else if (apiErr.response?.data?.detail) {
         detailMsg =
