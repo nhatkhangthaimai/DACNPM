@@ -1,6 +1,6 @@
 import os
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Request
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -163,6 +163,31 @@ app = FastAPI(
     lifespan=lifespan
 )
 
+class CatchUnhandledExceptionsMiddleware:
+    """Catch unhandled route exceptions inside CORSMiddleware so 500 JSON keeps CORS headers."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        try:
+            await self.app(scope, receive, send)
+        except Exception as exc:
+            detail = (
+                f"Lỗi máy chủ nội bộ: {str(exc)[:200]}"
+                if settings.DEBUG
+                else "Lỗi máy chủ nội bộ. Vui lòng thử lại sau."
+            )
+            response = JSONResponse(status_code=500, content={"detail": detail})
+            await response(scope, receive, send)
+
+
+# Register inner exception middleware BEFORE CORSMiddleware so CORSMiddleware wraps 500 responses too
+app.add_middleware(CatchUnhandledExceptionsMiddleware)
+
 # CORS Middleware (never mix literal "*" with allow_credentials=True)
 cors_origins = settings.BACKEND_CORS_ORIGINS if isinstance(settings.BACKEND_CORS_ORIGINS, list) else []
 explicit_cors_origins = [origin for origin in cors_origins if origin != "*"]
@@ -174,13 +199,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-
-@app.exception_handler(Exception)
-async def global_exception_handler(_request: Request, exc: Exception):
-    """Ensure unhandled server errors stay inside CORSMiddleware with JSON details."""
-    detail = f"Lỗi máy chủ nội bộ: {str(exc)[:200]}" if settings.DEBUG else "Lỗi máy chủ nội bộ. Vui lòng thử lại sau."
-    return JSONResponse(status_code=500, content={"detail": detail})
 
 
 # Mount Static Uploads

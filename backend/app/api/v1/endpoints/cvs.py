@@ -54,8 +54,10 @@ def _to_cv_response(cv: CV) -> CVResponse:
     )
 
 
-async def _resolve_candidate_profile_id(db: AsyncSession, candidate_id: str) -> str:
-    """Resolve either CandidateProfile.id or User.id to a valid CandidateProfile.id."""
+async def _resolve_candidate_profile_and_user(
+    db: AsyncSession, candidate_id: str
+) -> tuple[str, Optional[str]]:
+    """Resolve CandidateProfile.id or User.id to (CandidateProfile.id, User.id)."""
     prof_res = await db.execute(
         select(CandidateProfile).where(
             (CandidateProfile.id == candidate_id) | (CandidateProfile.user_id == candidate_id)
@@ -63,7 +65,7 @@ async def _resolve_candidate_profile_id(db: AsyncSession, candidate_id: str) -> 
     )
     prof = prof_res.scalars().first()
     if prof:
-        return prof.id
+        return prof.id, prof.user_id
 
     user_res = await db.execute(select(User).where(User.id == candidate_id))
     user_obj = user_res.scalars().first()
@@ -71,10 +73,12 @@ async def _resolve_candidate_profile_id(db: AsyncSession, candidate_id: str) -> 
         new_prof = CandidateProfile(user_id=user_obj.id, title="Candidate Profile")
         db.add(new_prof)
         await db.flush()
-        return new_prof.id
+        return new_prof.id, user_obj.id
 
     any_prof = (await db.execute(select(CandidateProfile))).scalars().first()
-    return any_prof.id if any_prof else candidate_id
+    if any_prof:
+        return any_prof.id, any_prof.user_id
+    return candidate_id, None
 
 
 @router.get("", response_model=List[CVResponse])
@@ -177,7 +181,7 @@ async def upload_and_process_cv(
     effective_candidate_id = candidate_id
     if auth_payload and auth_payload.get("sub") and candidate_id in ("test-cand-1", "", None):
         effective_candidate_id = auth_payload["sub"]
-    target_candidate_id = await _resolve_candidate_profile_id(db, effective_candidate_id)
+    target_candidate_id, resolved_user_id = await _resolve_candidate_profile_and_user(db, effective_candidate_id)
 
     if not ext_ok:
         existing_count_res = await db.execute(select(CV.id).where(CV.candidate_id == target_candidate_id))
@@ -247,7 +251,7 @@ async def upload_and_process_cv(
     await log_audit_event(
         db,
         action="cv.uploaded",
-        user_id=auth_payload.get("sub") if auth_payload else target_candidate_id,
+        user_id=(auth_payload.get("sub") if auth_payload else None) or resolved_user_id,
         target_type="cv",
         target_id=cv.id,
         details={"file_name": cv.file_name, "content_validated": content_validated},

@@ -7,7 +7,7 @@ from sqlalchemy.future import select
 
 from app.core.config import settings
 from app.core.security import create_access_token
-from app.models.entities import CV, CompatVector, Job, JobSkill, MatchResult, Skill, UserRole
+from app.models.entities import AuditLog, CV, CompatVector, Job, JobSkill, MatchResult, Skill, UserRole
 import app.models.entities as entities_mod
 
 
@@ -36,6 +36,16 @@ class TestRegressionAndQualityFixes:
         assert res1.status_code == 200
         cv1 = res1.json()
         assert cv1["is_primary"] is True
+
+        # Ensure audit log recorded real User.id ("test-cand-1"), never CandidateProfile.id ("test-cand-profile-1")
+        audit_row = (
+            await db_session.execute(
+                select(AuditLog).where(AuditLog.action == "cv.uploaded", AuditLog.target_id == cv1["id"])
+            )
+        ).scalars().first()
+        assert audit_row is not None
+        assert audit_row.user_id == "test-cand-1"
+        assert audit_row.user_id != cv1["candidate_id"]
 
         res2 = await client.post(
             "/api/v1/cvs/upload",
@@ -264,3 +274,24 @@ class TestRegressionAndQualityFixes:
         health = await client.get("/health")
         assert health.status_code == 200
         assert health.json()["storage"] == "writable"
+
+        # Verify unhandled exceptions inside ASGI pipeline preserve CORS headers for browser clients
+        from httpx import ASGITransport
+        from starlette.middleware.cors import CORSMiddleware
+        from app.main import CatchUnhandledExceptionsMiddleware
+
+        async def crashing_app(scope, receive, send):
+            raise RuntimeError("Simulated DB crash")
+
+        cors_wrapped = CORSMiddleware(
+            CatchUnhandledExceptionsMiddleware(crashing_app),
+            allow_origin_regex=r"https?://.*",
+            allow_credentials=True,
+            allow_methods=["*"],
+            allow_headers=["*"],
+        )
+        async with AsyncClient(transport=ASGITransport(app=cors_wrapped), base_url="http://test") as err_client:
+            err_res = await err_client.post("/boom", headers={"Origin": origin})
+        assert err_res.status_code == 500
+        assert err_res.headers.get("access-control-allow-origin") == origin
+        assert err_res.headers.get("access-control-allow-credentials") == "true"

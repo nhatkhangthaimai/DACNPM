@@ -3,7 +3,8 @@ import logging
 from typing import Optional, Dict, Any
 from sqlalchemy.ext.asyncio import AsyncSession
 from fastapi import Request
-from app.models.entities import AuditLog
+from sqlalchemy import select
+from app.models.entities import AuditLog, User
 
 logger = logging.getLogger("hiresense.audit")
 
@@ -31,13 +32,23 @@ async def log_audit_event(
         else:
             ip_address = "127.0.0.1"
 
+    safe_details = dict(details or {})
+    valid_user_id = user_id
+    if valid_user_id:
+        user_exists = (
+            await db.execute(select(User.id).where(User.id == valid_user_id))
+        ).scalars().first()
+        if not user_exists:
+            safe_details.setdefault("actor_ref", valid_user_id)
+            valid_user_id = None
+
     audit_entry = AuditLog(
         id=str(uuid.uuid4()),
-        user_id=user_id,
+        user_id=valid_user_id,
         action=action,
         target_type=target_type,
         target_id=target_id,
-        details=details or {},
+        details=safe_details,
         ip_address=ip_address
     )
     db.add(audit_entry)
