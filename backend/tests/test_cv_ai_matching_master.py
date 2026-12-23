@@ -1,21 +1,16 @@
 import io
 import pytest
 import docx
-import fitz
+import pymupdf as fitz
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from app.models.entities import CV, Job, MatchResult
 from app.ai.pipeline import (
-    validate_cv_file,
     validate_extracted_text,
-    extract_pdf_text,
-    extract_docx_text,
     calculate_hybrid_match,
-    gemini_extract_structured_cv,
     heuristic_cv_extraction
 )
-from app.core.config import settings
 
 
 def create_sample_pdf_bytes(name="Tran Thi Bich", email="bich.tran@example.com", phone="0987654321") -> bytes:

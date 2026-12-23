@@ -1,6 +1,5 @@
 import io
 import pytest
-import numpy as np
 from PIL import Image, ImageDraw
 import pillow_heif
 

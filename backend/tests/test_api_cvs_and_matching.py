@@ -30,7 +30,7 @@ class TestCVSAndMatchingAPI:
 
     async def test_upload_cv_valid_pdf_success(self, client: AsyncClient):
         """TC-CV-03: Uploading a valid PDF file triggers text extraction and schema creation."""
-        import fitz
+        import pymupdf as fitz
         doc = fitz.open()
         page = doc.new_page()
         page.insert_text(

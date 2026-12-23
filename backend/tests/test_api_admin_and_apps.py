@@ -1,7 +1,7 @@
 import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.models.entities import CV, Job, Application, UserRole
+from app.models.entities import CV, Application, UserRole
 from app.core.security import create_access_token
 
 

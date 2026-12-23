@@ -1,5 +1,5 @@
 import os
-import fitz
+import pymupdf as fitz
 import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -295,3 +295,52 @@ class TestRegressionAndQualityFixes:
         assert err_res.status_code == 500
         assert err_res.headers.get("access-control-allow-origin") == origin
         assert err_res.headers.get("access-control-allow-credentials") == "true"
+
+    async def test_smtp_password_reset_email_helper(self, monkeypatch):
+        from app.core import email as email_mod
+        from app.core.config import settings
+
+        # 1. Gracefully skips when SMTP is not configured
+        monkeypatch.setattr(settings, "SMTP_USER", "")
+        monkeypatch.setattr(settings, "SMTP_PASSWORD", "")
+        assert await email_mod.send_password_reset_email("user@example.com", "Test User", "tok_123") is False
+
+        # 2. Sends MIME email with reset link when SMTP is configured
+        sent_messages = []
+
+        class FakeSMTP:
+            def __init__(self, host, port, timeout=10):
+                self.host = host
+                self.port = port
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def ehlo(self):
+                pass
+
+            def starttls(self):
+                pass
+
+            def login(self, user, pwd):
+                assert user == "sender@gmail.com"
+                assert pwd == "app-pass-123"
+
+            def send_message(self, msg):
+                sent_messages.append(msg)
+
+        monkeypatch.setattr(settings, "SMTP_USER", "sender@gmail.com")
+        monkeypatch.setattr(settings, "SMTP_PASSWORD", "app-pass-123")
+        monkeypatch.setattr(settings, "FRONTEND_URL", "https://hiresense-frontend-c8u8.onrender.com")
+        monkeypatch.setattr(email_mod.smtplib, "SMTP", FakeSMTP)
+
+        ok = await email_mod.send_password_reset_email("user@example.com", "Test User", "tok_reset_abc")
+        assert ok is True
+        assert len(sent_messages) == 1
+        assert sent_messages[0]["To"] == "user@example.com"
+        plain_body = sent_messages[0].get_body(preferencelist=("plain",)).get_content()
+        assert "tok_reset_abc" in plain_body
+        assert "https://hiresense-frontend-c8u8.onrender.com/reset-password?token=tok_reset_abc" in plain_body

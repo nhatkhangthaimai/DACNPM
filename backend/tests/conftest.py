@@ -7,8 +7,8 @@ from httpx import AsyncClient, ASGITransport
 
 from app.core.config import settings
 from app.core.database import Base, get_db
-from app.core.security import get_password_hash, create_access_token
-from app.models.entities import User, UserRole, CandidateProfile, Company, Job, JobStatus
+from app.core.security import get_password_hash
+from app.models.entities import User, UserRole, Company, Job, JobStatus
 from app.main import app
 
 TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"

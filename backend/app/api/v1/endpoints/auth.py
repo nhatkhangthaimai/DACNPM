@@ -12,6 +12,7 @@ from app.core.security import (
 )
 from app.core.rate_limiter import auth_rate_limiter, register_rate_limiter
 from app.core.audit import log_audit_event
+from app.core.email import send_password_reset_email
 from app.models.entities import User, CandidateProfile, Company, CompanyMember, UserRole
 from app.schemas.all_schemas import (
     Token, LoginRequest, RegisterCandidateRequest, RegisterRecruiterRequest,
@@ -215,13 +216,17 @@ async def forgot_password(
 
     if user:
         reset_token = create_password_reset_token(user.email)
-        logger.info(f"[Password Reset Token Generated] email={user.email} token_prefix={reset_token[:12]}...")
+        email_sent = await send_password_reset_email(user.email, user.full_name, reset_token)
+        logger.info(
+            f"[Password Reset Token Generated] email={user.email} token_prefix={reset_token[:12]}... email_sent={email_sent}"
+        )
         await log_audit_event(
             db,
             action="auth.password_reset_requested",
             user_id=user.id,
             target_type="user",
             target_id=user.id,
+            details={"email_sent": email_sent},
             request=request
         )
         await db.commit()

@@ -11,7 +11,6 @@ Validates:
 """
 
 import pytest
-import time
 from httpx import AsyncClient
 from app.core.security import create_access_token, create_password_reset_token, decode_password_reset_token
 from app.models.entities import UserRole

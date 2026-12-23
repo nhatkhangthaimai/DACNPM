@@ -18,7 +18,6 @@ from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, Asyn
 from sqlalchemy.pool import StaticPool
 from sqlalchemy.future import select
 
-from app.core.config import settings
 from app.core.security import verify_password, get_password_hash
 from app.models.entities import Company, User, CompanyMember, Job, UserRole, JobStatus
 from app.core.database import Base, get_db

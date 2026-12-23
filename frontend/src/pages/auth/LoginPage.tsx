@@ -276,11 +276,30 @@ export const LoginPage: React.FC = () => {
           </p>
 
           {forgotResult && (
-            <div className={`p-3 rounded-xl text-xs flex items-center gap-2.5 ${
+            <div className={`p-3 rounded-xl text-xs space-y-2 ${
               forgotResult.success ? 'bg-signal-mint/10 border border-signal-mint/30 text-teal-800' : 'bg-signal-coral/10 border border-signal-coral/30 text-signal-coral'
             }`}>
-              {forgotResult.success ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <AlertCircle className="w-4 h-4 shrink-0" />}
-              <span>{forgotResult.message}</span>
+              <div className="flex items-start gap-2.5">
+                {forgotResult.success ? <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" /> : <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />}
+                <span>{forgotResult.message}</span>
+              </div>
+              {forgotResult.success && (
+                <div className="pl-6 space-y-1.5">
+                  <p className="text-[11px] opacity-90">
+                    Vui lòng kiểm tra hộp thư đến (và mục Spam/Thư rác) để lấy liên kết hoặc mã đặt lại mật khẩu.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowForgotModal(false);
+                      navigate('/reset-password');
+                    }}
+                    className="font-semibold underline hover:opacity-80"
+                  >
+                    Đã có mã xác nhận? Nhập mã đặt lại mật khẩu →
+                  </button>
+                </div>
+              )}
             </div>
           )}
 

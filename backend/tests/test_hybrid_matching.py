@@ -1,5 +1,4 @@
-import pytest
-from app.ai.pipeline import calculate_hybrid_match, normalize_skill, compute_cosine_similarity
+from app.ai.pipeline import calculate_hybrid_match
 
 
 class TestHybridJobMatching:

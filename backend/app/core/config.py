@@ -28,6 +28,14 @@ class Settings(BaseSettings):
     # Storage
     UPLOAD_DIR: str = os.path.join(os.getcwd(), "uploads")
     MAX_FILE_SIZE_MB: int = 10
+
+    # Email / SMTP (for Password Reset)
+    SMTP_HOST: str = "smtp.gmail.com"
+    SMTP_PORT: int = 587
+    SMTP_USER: str = ""
+    SMTP_PASSWORD: str = ""
+    SMTP_FROM_EMAIL: str = ""
+    FRONTEND_URL: str = "https://hiresense-frontend-c8u8.onrender.com"
     
     # CORS
     BACKEND_CORS_ORIGINS: Union[List[str], str] = [
