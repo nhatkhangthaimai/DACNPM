@@ -300,9 +300,12 @@ class TestRegressionAndQualityFixes:
         from app.core import email as email_mod
         from app.core.config import settings
 
-        # 1. Gracefully skips when SMTP is not configured
+        # 1. Gracefully skips when SMTP & HTTPS providers are not configured
         monkeypatch.setattr(settings, "SMTP_USER", "")
         monkeypatch.setattr(settings, "SMTP_PASSWORD", "")
+        monkeypatch.setattr(settings, "BREVO_API_KEY", "")
+        monkeypatch.setattr(settings, "RESEND_API_KEY", "")
+        monkeypatch.setattr(settings, "EMAIL_WEBHOOK_URL", "")
         assert await email_mod.send_password_reset_email("user@example.com", "Test User", "tok_123") is False
 
         # 2. Sends MIME email with reset link when SMTP is configured

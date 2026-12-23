@@ -4,6 +4,8 @@ import smtplib
 from email.message import EmailMessage
 from urllib.parse import quote
 
+import httpx
+
 from app.core.config import settings
 
 logger = logging.getLogger("hiresense.email")
@@ -18,19 +20,10 @@ def is_smtp_configured() -> bool:
     )
 
 
-def _send_password_reset_sync(to_email: str, full_name: str, reset_token: str) -> bool:
-    if not is_smtp_configured():
-        logger.info("[SMTP] Skipped email delivery (SMTP_USER/SMTP_PASSWORD not configured).")
-        return False
-
+def _build_reset_email_content(to_email: str, full_name: str, reset_token: str) -> tuple[str, str, str, str]:
     base_url = (settings.FRONTEND_URL or "http://localhost:5173").rstrip("/")
     reset_link = f"{base_url}/reset-password?token={quote(reset_token, safe='')}"
-    from_addr = settings.SMTP_FROM_EMAIL.strip() or settings.SMTP_USER.strip()
-
-    msg = EmailMessage()
-    msg["Subject"] = "[HireSense AI] Yêu cầu đặt lại mật khẩu (hiệu lực 15 phút)"
-    msg["From"] = f"HireSense AI <{from_addr}>"
-    msg["To"] = to_email
+    subject = "[HireSense AI] Yêu cầu đặt lại mật khẩu (hiệu lực 15 phút)"
 
     plain_body = (
         f"Xin chào {full_name or to_email},\n\n"
@@ -62,17 +55,114 @@ def _send_password_reset_sync(to_email: str, full_name: str, reset_token: str) -
       </p>
     </div>
     """
+    return subject, plain_body, html_body, reset_link
 
+
+async def _send_via_https_providers(
+    to_email: str, full_name: str, subject: str, plain_body: str, html_body: str, reset_link: str, reset_token: str
+) -> bool:
+    """Send email over HTTPS (port 443) for cloud platforms like Render Free that block SMTP ports."""
+    sender_email = settings.SMTP_FROM_EMAIL.strip() or settings.SMTP_USER.strip() or "onboarding@resend.dev"
+
+    # 1. Google Apps Script / Custom HTTPS Email Webhook
+    webhook_url = settings.EMAIL_WEBHOOK_URL.strip()
+    if webhook_url:
+        try:
+            async with httpx.AsyncClient(timeout=12.0, follow_redirects=True) as client:
+                resp = await client.post(
+                    webhook_url,
+                    json={
+                        "to": to_email,
+                        "subject": subject,
+                        "text": plain_body,
+                        "html": html_body,
+                        "reset_link": reset_link,
+                        "token": reset_token,
+                    },
+                )
+            if resp.status_code < 300:
+                logger.info(f"[Email Webhook] Password reset email sent to {to_email}")
+                return True
+            logger.error(f"[Email Webhook] HTTP {resp.status_code}: {resp.text[:200]}")
+        except Exception as exc:
+            logger.error(f"[Email Webhook] Failed: {exc}")
+
+    # 2. Brevo Transactional Email API (HTTPS 443)
+    brevo_key = settings.BREVO_API_KEY.strip()
+    if brevo_key:
+        try:
+            async with httpx.AsyncClient(timeout=12.0) as client:
+                resp = await client.post(
+                    "https://api.brevo.com/v3/smtp/email",
+                    headers={"api-key": brevo_key, "Content-Type": "application/json"},
+                    json={
+                        "sender": {"name": "HireSense AI", "email": sender_email},
+                        "to": [{"email": to_email, "name": full_name or to_email}],
+                        "subject": subject,
+                        "htmlContent": html_body,
+                        "textContent": plain_body,
+                    },
+                )
+            if resp.status_code < 300:
+                logger.info(f"[Brevo] Password reset email sent to {to_email}")
+                return True
+            logger.error(f"[Brevo] HTTP {resp.status_code}: {resp.text[:200]}")
+        except Exception as exc:
+            logger.error(f"[Brevo] Failed: {exc}")
+
+    # 3. Resend Email API (HTTPS 443)
+    resend_key = settings.RESEND_API_KEY.strip()
+    if resend_key:
+        try:
+            async with httpx.AsyncClient(timeout=12.0) as client:
+                resp = await client.post(
+                    "https://api.resend.com/emails",
+                    headers={"Authorization": f"Bearer {resend_key}", "Content-Type": "application/json"},
+                    json={
+                        "from": f"HireSense AI <{sender_email}>",
+                        "to": [to_email],
+                        "subject": subject,
+                        "html": html_body,
+                        "text": plain_body,
+                    },
+                )
+            if resp.status_code < 300:
+                logger.info(f"[Resend] Password reset email sent to {to_email}")
+                return True
+            logger.error(f"[Resend] HTTP {resp.status_code}: {resp.text[:200]}")
+        except Exception as exc:
+            logger.error(f"[Resend] Failed: {exc}")
+
+    return False
+
+
+def _send_password_reset_sync(to_email: str, subject: str, plain_body: str, html_body: str) -> bool:
+    if not is_smtp_configured():
+        logger.info("[SMTP] Skipped email delivery (SMTP_USER/SMTP_PASSWORD not configured).")
+        return False
+
+    from_addr = settings.SMTP_FROM_EMAIL.strip() or settings.SMTP_USER.strip()
+    smtp_pass = settings.SMTP_PASSWORD.replace(" ", "").strip()
+
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = f"HireSense AI <{from_addr}>"
+    msg["To"] = to_email
     msg.set_content(plain_body)
     msg.add_alternative(html_body, subtype="html")
 
     try:
-        with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=12) as server:
-            server.ehlo()
-            server.starttls()
-            server.ehlo()
-            server.login(settings.SMTP_USER.strip(), settings.SMTP_PASSWORD.strip())
-            server.send_message(msg)
+        if settings.SMTP_PORT == 465:
+            with smtplib.SMTP_SSL(settings.SMTP_HOST, settings.SMTP_PORT, timeout=5) as server:
+                server.login(settings.SMTP_USER.strip(), smtp_pass)
+                server.send_message(msg)
+        else:
+            with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=5) as server:
+                server.ehlo()
+                server.starttls()
+                server.ehlo()
+                server.login(settings.SMTP_USER.strip(), smtp_pass)
+                server.send_message(msg)
         logger.info(f"[SMTP] Password reset email sent to {to_email}")
         return True
     except Exception as exc:
@@ -81,5 +171,10 @@ def _send_password_reset_sync(to_email: str, full_name: str, reset_token: str) -
 
 
 async def send_password_reset_email(to_email: str, full_name: str, reset_token: str) -> bool:
-    """Send password reset email without blocking the async event loop."""
-    return await asyncio.to_thread(_send_password_reset_sync, to_email, full_name, reset_token)
+    """Send password reset email via HTTPS APIs first, falling back to SMTP."""
+    subject, plain_body, html_body, reset_link = _build_reset_email_content(to_email, full_name, reset_token)
+
+    if await _send_via_https_providers(to_email, full_name, subject, plain_body, html_body, reset_link, reset_token):
+        return True
+
+    return await asyncio.to_thread(_send_password_reset_sync, to_email, subject, plain_body, html_body)
