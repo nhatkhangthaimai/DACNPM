@@ -2,7 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { Button } from '../../components/ui/Button';
-import { Sparkles, Mail, Lock, User, Building2, Phone, ArrowRight, AlertCircle } from 'lucide-react';
+import { PasswordInput } from '../../components/ui/PasswordInput';
+import { Sparkles, Mail, User, Building2, Phone, ArrowRight, AlertCircle } from 'lucide-react';
 
 export const RegisterRecruiterPage: React.FC = () => {
   const navigate = useNavigate();
@@ -135,18 +136,13 @@ export const RegisterRecruiterPage: React.FC = () => {
               <label className="block text-xs font-semibold uppercase text-signal-slate mb-1">
                 Mật khẩu
               </label>
-              <div className="relative">
-                <Lock className="w-5 h-5 text-slate-400 absolute left-3.5 top-3" />
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Tối thiểu 6 ký tự"
-                  className="w-full pl-11 pr-4 py-2.5 text-sm bg-signal-offwhite border border-slate-200 rounded-xl focus:outline-none focus:border-signal-navy focus:bg-white"
-                />
-              </div>
+              <PasswordInput
+                value={password}
+                onChange={setPassword}
+                minLength={6}
+                placeholder="Tối thiểu 6 ký tự"
+                autoComplete="new-password"
+              />
             </div>
 
             <Button

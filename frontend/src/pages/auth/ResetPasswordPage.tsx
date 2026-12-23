@@ -2,7 +2,8 @@ import React, { useState } from 'react';
 import { NavLink, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { Button } from '../../components/ui/Button';
-import { Sparkles, Lock, KeyRound, ArrowRight, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { PasswordInput } from '../../components/ui/PasswordInput';
+import { Sparkles, KeyRound, ArrowRight, AlertCircle, CheckCircle2 } from 'lucide-react';
 
 export const ResetPasswordPage: React.FC = () => {
   const navigate = useNavigate();
@@ -99,36 +100,26 @@ export const ResetPasswordPage: React.FC = () => {
               <label className="block text-xs font-semibold uppercase text-signal-slate mb-1">
                 Mật khẩu mới (tối thiểu 8 ký tự)
               </label>
-              <div className="relative">
-                <Lock className="w-5 h-5 text-slate-400 absolute left-3.5 top-3" />
-                <input
-                  type="password"
-                  required
-                  minLength={8}
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="Nhập mật khẩu mới"
-                  className="w-full pl-11 pr-4 py-2.5 text-sm bg-signal-offwhite border border-slate-200 rounded-xl focus:outline-none focus:border-signal-navy focus:bg-white"
-                />
-              </div>
+              <PasswordInput
+                value={newPassword}
+                onChange={setNewPassword}
+                minLength={8}
+                placeholder="Nhập mật khẩu mới"
+                autoComplete="new-password"
+              />
             </div>
 
             <div>
               <label className="block text-xs font-semibold uppercase text-signal-slate mb-1">
                 Xác nhận mật khẩu mới
               </label>
-              <div className="relative">
-                <Lock className="w-5 h-5 text-slate-400 absolute left-3.5 top-3" />
-                <input
-                  type="password"
-                  required
-                  minLength={8}
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder="Nhập lại mật khẩu mới"
-                  className="w-full pl-11 pr-4 py-2.5 text-sm bg-signal-offwhite border border-slate-200 rounded-xl focus:outline-none focus:border-signal-navy focus:bg-white"
-                />
-              </div>
+              <PasswordInput
+                value={confirmPassword}
+                onChange={setConfirmPassword}
+                minLength={8}
+                placeholder="Nhập lại mật khẩu mới"
+                autoComplete="new-password"
+              />
             </div>
 
             {result?.success ? (

@@ -4,7 +4,8 @@ import { useAuth } from '../../context/AuthContext';
 import { UserRole } from '../../types';
 import { Button } from '../../components/ui/Button';
 import { Modal } from '../../components/ui/Modal';
-import { Sparkles, Lock, Mail, ArrowRight, ShieldCheck, UserCheck, Building2, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { PasswordInput } from '../../components/ui/PasswordInput';
+import { Sparkles, Mail, ArrowRight, ShieldCheck, UserCheck, Building2, AlertCircle, CheckCircle2 } from 'lucide-react';
 
 export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
@@ -189,17 +190,11 @@ export const LoginPage: React.FC = () => {
                   Quên mật khẩu?
                 </button>
               </div>
-              <div className="relative">
-                <Lock className="w-5 h-5 text-slate-400 absolute left-3.5 top-3" />
-                <input
-                  type="password"
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full pl-11 pr-4 py-2.5 text-sm bg-signal-offwhite border border-slate-200 rounded-xl focus:outline-none focus:border-signal-navy focus:bg-white"
-                />
-              </div>
+              <PasswordInput
+                value={password}
+                onChange={setPassword}
+                autoComplete="current-password"
+              />
             </div>
 
             <Button
