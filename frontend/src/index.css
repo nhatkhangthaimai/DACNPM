@@ -4,6 +4,7 @@
 
 @layer base {
   :root {
+    color-scheme: light;
     --color-navy: #0C1A2D;
     --color-lime: #C9F16A;
     --color-mint: #68DCC5;

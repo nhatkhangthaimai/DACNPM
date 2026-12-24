@@ -19,6 +19,7 @@ export const JobCard: React.FC<JobCardProps> = ({
   onViewDetails,
   onCheckMatch,
 }) => {
+  const [logoError, setLogoError] = React.useState(false);
   const formatSalary = (min?: number, max?: number, currency = 'VND') => {
     if (!min && !max) return 'Thoả thuận';
     if (currency === 'VND') {
@@ -42,21 +43,22 @@ export const JobCard: React.FC<JobCardProps> = ({
     <div className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-sm hover:shadow-md hover:border-slate-300 transition-all duration-200 flex flex-col justify-between">
       <div>
         {/* Top Header: Company & Title & Status */}
-        <div className="flex items-start justify-between gap-4 mb-4">
-          <div className="flex items-center gap-3.5">
-            {job.companyLogo ? (
+        <div className="flex items-start justify-between gap-3 mb-4">
+          <div className="flex items-center gap-3.5 min-w-0">
+            {job.companyLogo && !logoError ? (
               <img
                 src={job.companyLogo}
                 alt={job.companyName}
-                className="w-12 h-12 rounded-xl object-cover border border-slate-100"
+                onError={() => setLogoError(true)}
+                className="w-12 h-12 rounded-xl object-cover border border-slate-100 shrink-0"
               />
             ) : (
-              <div className="w-12 h-12 rounded-xl bg-signal-navy text-signal-lime flex items-center justify-center font-bold text-lg">
+              <div className="w-12 h-12 rounded-xl bg-signal-navy text-signal-lime flex items-center justify-center font-bold text-lg shrink-0">
                 <Building2 className="w-6 h-6" />
               </div>
             )}
-            <div>
-              <span className="text-xs font-semibold text-signal-slate uppercase tracking-wider block">
+            <div className="min-w-0">
+              <span className="text-xs font-semibold text-signal-slate uppercase tracking-wider block truncate">
                 {job.companyName}
               </span>
               <h4
@@ -68,7 +70,7 @@ export const JobCard: React.FC<JobCardProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
             {matchScore !== undefined && (
               <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-signal-lime/20 border border-signal-lime/40 text-xs font-bold text-signal-navy">
                 <Sparkles className="w-3.5 h-3.5 text-signal-navy" />

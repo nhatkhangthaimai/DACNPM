@@ -22,9 +22,20 @@ export const API_BASE_URL =
       : `${rawApiUrl.replace(/\/+$/, '')}/api/v1`
     : '/api/v1';
 
-export const BACKEND_HEALTH_URL = API_BASE_URL.startsWith('https://')
-  ? API_BASE_URL.replace(/\/api\/v1$/, '/health')
-  : '/health';
+export const BACKEND_ORIGIN = API_BASE_URL.startsWith('https://')
+  ? API_BASE_URL.replace(/\/api\/v1$/, '')
+  : '';
+
+export const BACKEND_HEALTH_URL = BACKEND_ORIGIN ? `${BACKEND_ORIGIN}/health` : '/health';
+
+export const resolveMediaUrl = (url?: string | null): string | undefined => {
+  if (!url) return undefined;
+  if (/^(https?:|blob:|data:)/i.test(url)) return url;
+  if (BACKEND_ORIGIN && url.startsWith('/')) {
+    return `${BACKEND_ORIGIN}${url}`;
+  }
+  return url;
+};
 
 let warmupPromise: Promise<void> | null = null;
 
@@ -161,7 +172,7 @@ export function mapServerCompany(raw: any): Company {
     id: raw.id,
     name: raw.name || '',
     slug: raw.slug || '',
-    logoUrl: raw.logo_url || raw.logoUrl,
+    logoUrl: resolveMediaUrl(raw.logo_url || raw.logoUrl),
     website: raw.website,
     industry: raw.industry || 'Công nghệ',
     companySize: raw.company_size || raw.companySize || '50-100',
@@ -179,7 +190,7 @@ export function mapServerJob(raw: any): Job {
     id: raw.id,
     companyId: raw.company_id || raw.companyId || 'comp-1',
     companyName: raw.company_name || raw.companyName || 'Đối tác',
-    companyLogo: raw.company_logo || raw.companyLogo,
+    companyLogo: resolveMediaUrl(raw.company_logo || raw.companyLogo),
     title: raw.title || '',
     description: raw.description || '',
     requirements: raw.requirements || '',
@@ -262,7 +273,7 @@ export function mapServerCV(raw: any): CV {
     id: raw.id,
     candidateId: raw.candidate_id || raw.candidateId || 'user-cand-1',
     fileName: raw.file_name || raw.fileName || 'CV.pdf',
-    fileUrl: raw.file_url || raw.fileUrl || '',
+    fileUrl: resolveMediaUrl(raw.file_url || raw.fileUrl) || '',
     fileSize: raw.file_size || raw.fileSize || 0,
     isPrimary: raw.is_primary !== undefined ? raw.is_primary : Boolean(raw.isPrimary),
     extractionStatus: statusVal,
