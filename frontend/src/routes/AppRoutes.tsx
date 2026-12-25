@@ -1,6 +1,7 @@
 import React, { Suspense, lazy } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { DashboardLayout } from '../components/layout/DashboardLayout';
+import { UserPortalLayout } from '../components/layout/UserPortalLayout';
 import { LoadingFallback } from '../components/ui/LoadingFallback';
 
 // Public pages - Lazy Loaded for Bundle Size Optimization
@@ -54,15 +55,15 @@ export const AppRoutes: React.FC = () => {
         <Route path="/privacy" element={<PrivacyPolicyPage />} />
         <Route path="/terms" element={<TermsOfServicePage />} />
 
-        {/* General User Portal (Friendly, no Dashboard jargon) */}
-        <Route path="/user" element={<DashboardLayout />}>
+        {/* General User Portal (ITviec-style top bar, no dashboard sidebar) */}
+        <Route path="/user" element={<UserPortalLayout />}>
           <Route index element={<Navigate to="/user/home" replace />} />
           <Route path="home" element={<UserHomePage />} />
-          <Route path="jobs" element={<JobDiscovery />} />
-          <Route path="cvs" element={<CVManagement />} />
-          <Route path="matching" element={<JobMatchingCenter />} />
-          <Route path="applications" element={<CandidateApplications />} />
-          <Route path="profile" element={<CandidateProfilePage />} />
+          <Route path="jobs" element={<div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8"><JobDiscovery /></div>} />
+          <Route path="cvs" element={<div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8"><CVManagement /></div>} />
+          <Route path="matching" element={<div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8"><JobMatchingCenter /></div>} />
+          <Route path="applications" element={<div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8"><CandidateApplications /></div>} />
+          <Route path="profile" element={<div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8"><CandidateProfilePage /></div>} />
         </Route>
 
         {/* Candidate Portal */}
