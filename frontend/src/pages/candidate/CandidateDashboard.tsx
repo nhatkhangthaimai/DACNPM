@@ -69,24 +69,49 @@ export const CandidateDashboard: React.FC = () => {
     return cvs.find(c => c.id === selectedCvId) || cvs.find(c => c.isPrimary) || cvs[0] || null;
   }, [cvs, selectedCvId]);
 
-  // Compute match scores ONLY when candidate has a valid CV with parsedData
+  // Backend-authoritative match results for selected CV (same source of truth as JobDiscovery & Recruiter)
+  const [serverMatchMap, setServerMatchMap] = useState<Map<string, MatchScoreBreakdown>>(new Map());
+
+  useEffect(() => {
+    if (!selectedCV?.id || selectedCV.extractionStatus !== 'completed') {
+      setServerMatchMap(new Map());
+      return;
+    }
+    let cancelled = false;
+    apiService.getAllCVMatchResults(selectedCV.id).then((results) => {
+      if (cancelled) return;
+      const next = new Map<string, MatchScoreBreakdown>();
+      for (const r of results) {
+        if (r.jobId) next.set(r.jobId, r.breakdown);
+      }
+      setServerMatchMap(next);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedCV?.id, selectedCV?.extractionStatus]);
+
+  // Compute match scores across ALL loaded jobs (no slice(0, 25) truncation!)
   const jobScores = useMemo(() => {
     if (!selectedCV || !selectedCV.parsedData || jobs.length === 0) {
       return [];
     }
-    // Limit calculation to top 25 jobs for optimal main-thread performance
-    const candidateJobs = jobs.slice(0, 25);
-    return candidateJobs.map(job => {
+    return jobs.map(job => {
+      const serverBreakdown = serverMatchMap.get(job.id);
+      if (serverBreakdown) {
+        const roundedScore = Math.round(serverBreakdown.overallScore);
+        return { job, breakdown: serverBreakdown, score: roundedScore };
+      }
       try {
         const breakdown = apiService.calculateMatchScore(selectedCV, job);
-        return { job, breakdown, score: breakdown.overallScore };
+        return { job, breakdown, score: Math.round(breakdown.overallScore) };
       } catch {
         return { job, breakdown: null as MatchScoreBreakdown | null, score: 0 };
       }
     }).sort((a, b) => b.score - a.score);
-  }, [selectedCV, jobs]);
+  }, [selectedCV, jobs, serverMatchMap]);
 
-  // Highest match job across the database for this CV
+  // Highest match job across ALL jobs in the database for this CV
   const topRecommended = jobScores[0] || null;
 
   // Active job in Spotlight Card: Auto (highest match) OR user's manual selection
@@ -97,13 +122,13 @@ export const CandidateDashboard: React.FC = () => {
     return jobs.find(j => j.id === selectedJobId) || topRecommended?.job || jobs[0] || null;
   }, [selectedJobId, topRecommended, jobs]);
 
-  // Real-time match breakdown between currently selected CV and active Job
+  // Real-time match breakdown between currently selected CV and active Job (prefer backend score)
   const activeBreakdown = useMemo(() => {
     if (!selectedCV || !selectedCV.parsedData || !activeJob) return null;
-    return apiService.calculateMatchScore(selectedCV, activeJob);
-  }, [selectedCV, activeJob]);
+    return serverMatchMap.get(activeJob.id) || apiService.calculateMatchScore(selectedCV, activeJob);
+  }, [selectedCV, activeJob, serverMatchMap]);
 
-  const activeScore = activeBreakdown ? activeBreakdown.overallScore : 0;
+  const activeScore = activeBreakdown ? Math.round(activeBreakdown.overallScore) : 0;
 
   // Status text & style based on score
   const getScoreVerdict = (score: number) => {
@@ -311,7 +336,7 @@ export const CandidateDashboard: React.FC = () => {
                 {/* Match Score Ring: Displays score if CV exists, else friendly upload prompt */}
                 {selectedCV ? (
                   <div className="shrink-0 flex flex-col items-center justify-center p-5 rounded-2xl bg-signal-navy-light border border-signal-navy-border text-center min-w-[130px]">
-                    <MatchScoreRing score={activeScore} size={96} strokeWidth={8} />
+                    <MatchScoreRing score={activeScore} size={96} strokeWidth={8} dark />
                     <span className={`text-xs font-bold mt-2 ${verdict.color}`}>
                       {verdict.label}
                     </span>

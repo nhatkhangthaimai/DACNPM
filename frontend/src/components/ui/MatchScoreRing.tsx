@@ -5,6 +5,7 @@ interface MatchScoreRingProps {
   size?: number;
   strokeWidth?: number;
   showLabel?: boolean;
+  dark?: boolean;
   className?: string;
 }
 
@@ -13,6 +14,7 @@ export const MatchScoreRing: React.FC<MatchScoreRingProps> = ({
   size = 110,
   strokeWidth = 9,
   showLabel = true,
+  dark = false,
   className = '',
 }) => {
   const radius = (size - strokeWidth) / 2;
@@ -58,11 +60,11 @@ export const MatchScoreRing: React.FC<MatchScoreRingProps> = ({
         />
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-        <span className="font-heading font-bold text-2xl tracking-tight text-signal-navy dark:text-white">
-          {clampedScore}%
+        <span className={`font-heading font-bold text-2xl tracking-tight ${dark ? 'text-white' : 'text-signal-navy'}`}>
+          {Math.round(clampedScore)}%
         </span>
         {showLabel && (
-          <span className="text-[10px] uppercase font-semibold text-signal-slate tracking-wider">
+          <span className={`text-[10px] uppercase font-semibold tracking-wider ${dark ? 'text-slate-300' : 'text-signal-slate'}`}>
             Match
           </span>
         )}
