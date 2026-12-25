@@ -2,6 +2,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from sqlalchemy import or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
@@ -84,7 +85,14 @@ async def get_applications(
             )
             company_ids = list(mem_res.scalars().all())
             if company_ids:
-                query = query.join(Application.job).where(Job.company_id.in_(company_ids))
+                query = query.join(Application.job).where(
+                    or_(
+                        Job.company_id.in_(company_ids),
+                        Job.creator_id == user_id,
+                    )
+                )
+            else:
+                query = query.join(Application.job).where(Job.creator_id == user_id)
         elif candidate_id:
             query = query.where(Application.candidate_id == candidate_id)
     elif candidate_id:

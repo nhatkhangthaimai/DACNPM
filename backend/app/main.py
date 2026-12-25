@@ -12,7 +12,7 @@ from app.core.database import engine, Base
 async def seed_initial_data():
     from app.core.database import AsyncSessionLocal
     from app.core.security import get_password_hash
-    from app.models.entities import User, UserRole, CandidateProfile, Company, Job, JobStatus
+    from app.models.entities import User, UserRole, CandidateProfile, Company, CompanyMember, Job, JobStatus
     from sqlalchemy.future import select
 
     try:
@@ -70,6 +70,8 @@ async def seed_initial_data():
                 )
                 session.add(company)
                 await session.flush()
+
+                session.add(CompanyMember(company_id=company.id, user_id=recruiter.id, role="owner"))
 
                 jobs = [
                     Job(

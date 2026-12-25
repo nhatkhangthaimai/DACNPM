@@ -98,6 +98,19 @@ async def seed_all_multi_industry_data(session: AsyncSession) -> Dict[str, int]:
         session.add(vng_user)
         await session.flush()
 
+    # Ensure VNG HR owns VNG Corporation (comp-1) if it exists
+    comp1_res = await session.execute(select(Company).where(Company.id == "comp-1"))
+    if comp1_res.scalars().first():
+        vng_comp1_mem = await session.execute(
+            select(CompanyMember).where(
+                CompanyMember.company_id == "comp-1",
+                CompanyMember.user_id == vng_user.id,
+            )
+        )
+        if not vng_comp1_mem.scalars().first():
+            session.add(CompanyMember(company_id="comp-1", user_id=vng_user.id, role="owner"))
+            await session.flush()
+
     vng_mem = await session.execute(
         select(CompanyMember).where(CompanyMember.user_id == vng_user.id)
     )
@@ -389,15 +402,20 @@ async def seed_all_multi_industry_data(session: AsyncSession) -> Dict[str, int]:
             if int(cand_dict["id"].split("-")[-1]) <= 15:
                 app_id = f"app-seed-{cand_dict['id'].split('-')[-1]}"
                 app_res = await session.execute(select(Application).where(Application.id == app_id))
-                if not app_res.scalars().first():
-                    session.add(Application(
+                app_rec = app_res.scalars().first()
+                if not app_rec:
+                    app_rec = Application(
                         id=app_id,
                         job_id=target_job_id,
                         candidate_id=cand_user_id,
                         cv_id=cv_id,
                         status=ApplicationStatus.SUBMITTED if int(cand_dict["id"].split("-")[-1]) % 2 == 1 else ApplicationStatus.REVIEWING,
                         cover_letter=f"Kính gửi Quý công ty, tôi xin ứng tuyển vị trí {job_info['title']}."
-                    ))
+                    )
+                    session.add(app_rec)
+                    await session.flush()
+                if match_rec and not match_rec.application_id:
+                    match_rec.application_id = app_rec.id
 
     await session.commit()
     logger.info(f"[HireSense Seeder] Seeding finished successfully. New entities created: {stats}")
