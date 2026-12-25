@@ -15,6 +15,7 @@ export const CandidateRanking: React.FC = () => {
   const [applications, setApplications] = useState<Application[]>([]);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [selectedJobFilter, setSelectedJobFilter] = useState<string>('all');
+  const [sortBy, setSortBy] = useState<'newest' | 'score'>('newest');
   const [selectedAppForReport, setSelectedAppForReport] = useState<Application | null>(null);
   const [internalNotesEdit, setInternalNotesEdit] = useState('');
 
@@ -46,7 +47,12 @@ export const CandidateRanking: React.FC = () => {
 
   const filteredApps = applications
     .filter(a => selectedJobFilter === 'all' || a.jobId === selectedJobFilter)
-    .sort((a, b) => (b.matchScore || 0) - (a.matchScore || 0));
+    .sort((a, b) => {
+      if (sortBy === 'score') {
+        return (b.matchScore || 0) - (a.matchScore || 0);
+      }
+      return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+    });
 
   return (
     <div className="space-y-6">
@@ -56,22 +62,36 @@ export const CandidateRanking: React.FC = () => {
         badge="Live AI Scoring"
       />
 
-      {/* Filter by Job */}
-      <div className="bg-white p-4 sm:p-5 rounded-3xl border border-slate-200/80 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-4">
-        <div className="flex items-center gap-3 w-full sm:w-auto">
-          <span className="text-xs font-semibold uppercase text-signal-slate">Lọc theo JD:</span>
-          <select
-            value={selectedJobFilter}
-            onChange={(e) => setSelectedJobFilter(e.target.value)}
-            className="bg-signal-offwhite text-sm font-semibold rounded-xl px-4 py-2 border border-slate-200 focus:outline-none focus:border-signal-navy"
-          >
-            <option value="all">Tất cả vị trí tuyển dụng</option>
-            {jobs.map((j) => (
-              <option key={j.id} value={j.id}>
-                {j.title}
-              </option>
-            ))}
-          </select>
+      {/* Filter by Job & Sort */}
+      <div className="bg-white p-4 sm:p-5 rounded-3xl border border-slate-200/80 shadow-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-semibold uppercase text-signal-slate">Lọc theo JD:</span>
+            <select
+              value={selectedJobFilter}
+              onChange={(e) => setSelectedJobFilter(e.target.value)}
+              className="bg-signal-offwhite text-sm font-semibold rounded-xl px-4 py-2 border border-slate-200 focus:outline-none focus:border-signal-navy"
+            >
+              <option value="all">Tất cả vị trí tuyển dụng</option>
+              {jobs.map((j) => (
+                <option key={j.id} value={j.id}>
+                  {j.title}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-semibold uppercase text-signal-slate">Sắp xếp:</span>
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as 'newest' | 'score')}
+              className="bg-signal-offwhite text-sm font-semibold rounded-xl px-4 py-2 border border-slate-200 focus:outline-none focus:border-signal-navy cursor-pointer"
+            >
+              <option value="newest">Mới nộp nhất</option>
+              <option value="score">Điểm AI cao nhất</option>
+            </select>
+          </div>
         </div>
 
         <span className="text-xs text-signal-slate font-medium">
@@ -103,7 +123,7 @@ export const CandidateRanking: React.FC = () => {
                   <StatusBadge status={app.status} />
                 </div>
                 <span className="text-xs text-signal-slate block mb-2">
-                  Ứng tuyển: <strong className="text-signal-navy">{app.jobTitle}</strong> · Email: {app.candidateEmail}
+                  Ứng tuyển: <strong className="text-signal-navy">{app.jobTitle}</strong> · Email: {app.candidateEmail} · Ngày nộp: {new Date(app.createdAt).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
                 </span>
 
                 {app.matchBreakdown && (
