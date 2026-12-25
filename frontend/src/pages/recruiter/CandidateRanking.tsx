@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { apiService } from '../../services/api';
-import { Application, CV, Job } from '../../types';
+import { Application, CV, InterviewGuide, Job } from '../../types';
 import { useAuth } from '../../context/AuthContext';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { MatchScoreRing } from '../../components/ui/MatchScoreRing';
@@ -24,6 +24,23 @@ export const CandidateRanking: React.FC = () => {
   const [viewingCV, setViewingCV] = useState<CV | null>(null);
   const [isLoadingCV, setIsLoadingCV] = useState(false);
   const [cvError, setCvError] = useState<string | null>(null);
+  const [interviewGuideApp, setInterviewGuideApp] = useState<Application | null>(null);
+  const [interviewGuide, setInterviewGuide] = useState<InterviewGuide | null>(null);
+  const [isLoadingGuide, setIsLoadingGuide] = useState(false);
+
+  const handleOpenInterviewGuide = async (app: Application) => {
+    setInterviewGuideApp(app);
+    setInterviewGuide(null);
+    setIsLoadingGuide(true);
+    try {
+      const res = await apiService.generateInterviewGuide(app.id);
+      setInterviewGuide(res);
+    } catch {
+      setInterviewGuide(null);
+    } finally {
+      setIsLoadingGuide(false);
+    }
+  };
 
   const handleOpenCV = async (app: Application) => {
     setSelectedAppForCV(app);
@@ -187,6 +204,15 @@ export const CandidateRanking: React.FC = () => {
                 }}
               >
                 Báo cáo AI & Ghi chú
+              </Button>
+
+              <Button
+                variant="lime"
+                size="sm"
+                icon={<Sparkles className="w-3.5 h-3.5 text-signal-navy" />}
+                onClick={() => handleOpenInterviewGuide(app)}
+              >
+                Câu hỏi phỏng vấn AI
               </Button>
 
               <select
@@ -476,6 +502,67 @@ export const CandidateRanking: React.FC = () => {
                 </Button>
               </div>
             </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Recruiter AI Interview Guide Modal */}
+      <Modal
+        isOpen={!!interviewGuideApp}
+        onClose={() => setInterviewGuideApp(null)}
+        title={`AI Copilot Phỏng vấn: ${interviewGuideApp?.candidateName || ''}`}
+        subtitle={`Vị trí: ${interviewGuideApp?.jobTitle || ''}`}
+        maxWidth="2xl"
+      >
+        {isLoadingGuide ? (
+          <div className="py-12 text-center text-sm text-signal-slate">
+            AI đang phân tích CV, khoảng cách kỹ năng và tạo bộ câu hỏi phỏng vấn riêng...
+          </div>
+        ) : interviewGuide ? (
+          <div className="space-y-5">
+            <div className="p-4 rounded-2xl bg-signal-navy text-white space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-signal-lime uppercase">Nhận xét tổng quan</span>
+                <span className="text-[10px] font-mono text-slate-300">{interviewGuide.modelVersion}</span>
+              </div>
+              <p className="text-xs sm:text-sm text-slate-100 leading-relaxed">
+                {interviewGuide.executiveSummary}
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="p-4 rounded-2xl bg-signal-mint/10 border border-signal-mint/30 space-y-2">
+                <h4 className="font-heading font-bold text-sm text-teal-900">Điểm mạnh của ứng viên</h4>
+                <ul className="space-y-1 text-xs text-teal-800 list-disc pl-4">
+                  {interviewGuide.strengths.map((s, idx) => (
+                    <li key={idx}>{s}</li>
+                  ))}
+                </ul>
+              </div>
+              <div className="p-4 rounded-2xl bg-signal-gold/15 border border-signal-gold/40 space-y-2">
+                <h4 className="font-heading font-bold text-sm text-amber-900">Điểm cần kiểm chứng</h4>
+                <ul className="space-y-1 text-xs text-amber-900 list-disc pl-4">
+                  {interviewGuide.risksToVerify.map((r, idx) => (
+                    <li key={idx}>{r}</li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+
+            <div className="p-5 rounded-2xl bg-signal-offwhite border border-slate-200 space-y-3">
+              <h4 className="font-heading font-bold text-sm text-signal-navy">
+                Bộ câu hỏi phỏng vấn gợi ý ({interviewGuide.interviewQuestions.length} câu)
+              </h4>
+              <ol className="space-y-2 text-xs text-slate-700 list-decimal pl-5 leading-relaxed">
+                {interviewGuide.interviewQuestions.map((q, idx) => (
+                  <li key={idx}>{q}</li>
+                ))}
+              </ol>
+            </div>
+          </div>
+        ) : (
+          <div className="p-6 text-center text-sm text-rose-600">
+            Không thể tạo gợi ý phỏng vấn lúc này.
           </div>
         )}
       </Modal>

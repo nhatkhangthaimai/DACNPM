@@ -7,7 +7,6 @@ import { LoadingFallback } from '../components/ui/LoadingFallback';
 // Public pages - Lazy Loaded for Bundle Size Optimization
 const LandingPage = lazy(() => import('../pages/public/LandingPage').then(m => ({ default: m.LandingPage })));
 const LoginPage = lazy(() => import('../pages/auth/LoginPage').then(m => ({ default: m.LoginPage })));
-const RegisterCandidatePage = lazy(() => import('../pages/auth/RegisterCandidatePage').then(m => ({ default: m.RegisterCandidatePage })));
 const RegisterRecruiterPage = lazy(() => import('../pages/auth/RegisterRecruiterPage').then(m => ({ default: m.RegisterRecruiterPage })));
 const RegisterUserPage = lazy(() => import('../pages/auth/RegisterUserPage').then(m => ({ default: m.RegisterUserPage })));
 const ResetPasswordPage = lazy(() => import('../pages/auth/ResetPasswordPage').then(m => ({ default: m.ResetPasswordPage })));
@@ -18,8 +17,7 @@ const TermsOfServicePage = lazy(() => import('../pages/public/TermsOfServicePage
 // User Portal (Simplified, jargon-free)
 const UserHomePage = lazy(() => import('../pages/user/UserHomePage').then(m => ({ default: m.UserHomePage })));
 
-// Candidate pages - Lazy Loaded
-const CandidateDashboard = lazy(() => import('../pages/candidate/CandidateDashboard').then(m => ({ default: m.CandidateDashboard })));
+// Shared Job-Seeker Sub-pages (used inside ITviec-style UserPortalLayout)
 const JobDiscovery = lazy(() => import('../pages/candidate/JobDiscovery').then(m => ({ default: m.JobDiscovery })));
 const CVManagement = lazy(() => import('../pages/candidate/CVManagement').then(m => ({ default: m.CVManagement })));
 const JobMatchingCenter = lazy(() => import('../pages/candidate/JobMatchingCenter').then(m => ({ default: m.JobMatchingCenter })));
@@ -49,7 +47,7 @@ export const AppRoutes: React.FC = () => {
         <Route path="/" element={<LandingPage />} />
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register/user" element={<RegisterUserPage />} />
-        <Route path="/register/candidate" element={<RegisterCandidatePage />} />
+        <Route path="/register/candidate" element={<Navigate to="/register/user" replace />} />
         <Route path="/register/recruiter" element={<RegisterRecruiterPage />} />
         <Route path="/reset-password" element={<ResetPasswordPage />} />
         <Route path="/privacy" element={<PrivacyPolicyPage />} />
@@ -66,16 +64,14 @@ export const AppRoutes: React.FC = () => {
           <Route path="profile" element={<div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8"><CandidateProfilePage /></div>} />
         </Route>
 
-        {/* Candidate Portal */}
-        <Route path="/candidate" element={<DashboardLayout />}>
-          <Route index element={<Navigate to="/candidate/dashboard" replace />} />
-          <Route path="dashboard" element={<CandidateDashboard />} />
-          <Route path="jobs" element={<JobDiscovery />} />
-          <Route path="cvs" element={<CVManagement />} />
-          <Route path="matching" element={<JobMatchingCenter />} />
-          <Route path="applications" element={<CandidateApplications />} />
-          <Route path="profile" element={<CandidateProfilePage />} />
-        </Route>
+        {/* Redirect legacy /candidate/* routes to unified /user/* portal */}
+        <Route path="/candidate" element={<Navigate to="/user/home" replace />} />
+        <Route path="/candidate/dashboard" element={<Navigate to="/user/home" replace />} />
+        <Route path="/candidate/jobs" element={<Navigate to="/user/jobs" replace />} />
+        <Route path="/candidate/cvs" element={<Navigate to="/user/cvs" replace />} />
+        <Route path="/candidate/matching" element={<Navigate to="/user/matching" replace />} />
+        <Route path="/candidate/applications" element={<Navigate to="/user/applications" replace />} />
+        <Route path="/candidate/profile" element={<Navigate to="/user/profile" replace />} />
 
         {/* Recruiter Portal */}
         <Route path="/recruiter" element={<DashboardLayout />}>

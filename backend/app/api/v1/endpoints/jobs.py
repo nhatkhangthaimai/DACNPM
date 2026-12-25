@@ -9,14 +9,24 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
 
-from app.ai.pipeline import COMMON_MULTI_INDUSTRY_SKILLS, normalize_skill
+from app.ai.copilot import draft_job_description_with_ai
+from app.ai.pipeline import COMMON_MULTI_INDUSTRY_SKILLS, compute_cosine_similarity, generate_embedding, normalize_skill
 from app.ai.url_extractor import query_and_extract_job_from_url
 from app.core.audit import log_audit_event
 from app.core.database import get_db
 from app.core.scam_detector import analyze_job_scam_risk
 from app.core.security import get_current_user_payload
 from app.models.entities import Company, CompanyMember, Job, JobReport, JobSkill, JobStatus, MatchResult, Skill
-from app.schemas.all_schemas import GenericMessageResponse, JobCreate, JobResponse, JobUpdate, UrlQueryRequest, UrlQueryResponse
+from app.schemas.all_schemas import (
+    GenericMessageResponse,
+    JobAIDraftRequest,
+    JobAIDraftResponse,
+    JobCreate,
+    JobResponse,
+    JobUpdate,
+    UrlQueryRequest,
+    UrlQueryResponse,
+)
 
 # Pre-compile regexes once for high-throughput job listing
 _COMPILED_SKILLS = [
@@ -238,6 +248,42 @@ async def trigger_seed_multi_industry(db: AsyncSession = Depends(get_db)):
         "newly_created": stats,
         "total_jobs_in_db": total_jobs
     }
+
+
+@router.get("/semantic-search", response_model=List[JobResponse])
+async def semantic_search_jobs(
+    q: str = Query(..., min_length=2),
+    limit: int = Query(15, ge=1, le=50),
+    db: AsyncSession = Depends(get_db),
+):
+    """Natural-language vector semantic job search using embedding cosine similarity + keyword boost."""
+    query_vec = generate_embedding(q, fast=True)
+    res = await db.execute(
+        select(Job)
+        .options(selectinload(Job.company), selectinload(Job.job_skills).selectinload(JobSkill.skill))
+        .where(Job.status == JobStatus.PUBLISHED)
+    )
+    jobs = res.scalars().all()
+    q_tokens = {t.strip().lower() for t in re.split(r"\s+", q) if len(t.strip()) >= 2}
+
+    scored = []
+    for j in jobs:
+        job_vec = list(j.embedding) if j.embedding is not None else generate_embedding(f"{j.title} {j.description}", fast=True)
+        vec_sim = 0.0
+        if query_vec and job_vec and len(query_vec) == len(job_vec):
+            dot = sum(float(a) * float(b) for a, b in zip(query_vec, job_vec))
+            mag_q = sum(float(a) * float(a) for a in query_vec) ** 0.5
+            mag_j = sum(float(b) * float(b) for b in job_vec) ** 0.5
+            if mag_q > 0 and mag_j > 0:
+                vec_sim = dot / (mag_q * mag_j)
+        text_sim = compute_cosine_similarity(q, f"{j.title} {j.description}")
+        hay = f"{j.title} {j.description} {j.location}".lower()
+        overlap = sum(1 for tok in q_tokens if tok in hay)
+        score = vec_sim * 0.5 + text_sim * 0.25 + min(0.25, overlap * 0.1)
+        scored.append((score, j))
+
+    scored.sort(key=lambda pair: pair[0], reverse=True)
+    return [_build_job_response(j) for _, j in scored[:limit]]
 
 
 @router.get("/{job_id}", response_model=JobResponse)
@@ -527,3 +573,26 @@ async def extract_job_from_url(
     )
     await db.commit()
     return UrlQueryResponse(**extracted)
+
+
+@router.post("/ai-draft", response_model=JobAIDraftResponse)
+async def ai_draft_job(
+    data: JobAIDraftRequest,
+    auth_payload: Optional[dict] = Depends(get_current_user_payload),
+):
+    """Recruiter Copilot: Auto-generate JD description, requirements, benefits, and skills."""
+    if auth_payload and auth_payload.get("role") not in ("recruiter", "admin"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Chỉ Nhà tuyển dụng hoặc Quản trị viên mới có quyền dùng trợ lý soạn JD.",
+        )
+    if not data.title.strip():
+        raise HTTPException(status_code=400, detail="Vui lòng nhập tiêu đề vị trí trước.")
+
+    draft = await draft_job_description_with_ai(
+        title=data.title,
+        industry=data.industry,
+        experience_level=data.experience_level,
+        keywords=data.keywords,
+    )
+    return JobAIDraftResponse(**draft)

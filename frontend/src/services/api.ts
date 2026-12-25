@@ -6,8 +6,11 @@ import {
   CandidateProfile,
   Company,
   CV,
+  CVAIReview,
   InAppNotification,
+  InterviewGuide,
   Job,
+  JobAIDraft,
   JobReportItem,
   MatchScoreBreakdown,
   UrlExtractedJob,
@@ -1189,6 +1192,60 @@ export const apiService = {
       requiredSkills: Array.isArray(d.required_skills) ? d.required_skills : [],
       preferredSkills: Array.isArray(d.preferred_skills) ? d.preferred_skills : [],
       extractionMethod: d.extraction_method || 'heuristic_html',
+    };
+  },
+
+  // ================= AI COPILOT (CV REVIEW, JD DRAFT, INTERVIEW GUIDE) =================
+  async reviewCVWithAI(cvId: string, jobId?: string): Promise<CVAIReview> {
+    const res = await apiClient.post(`/cvs/${cvId}/ai-review`, jobId ? { job_id: jobId } : {});
+    const d = res.data;
+    return {
+      cvId: d.cv_id,
+      jobId: d.job_id,
+      atsScore: Number(d.ats_score ?? 0),
+      strengths: Array.isArray(d.strengths) ? d.strengths : [],
+      weaknesses: Array.isArray(d.weaknesses) ? d.weaknesses : [],
+      suggestedSummary: d.suggested_summary || '',
+      suggestedCoverLetter: d.suggested_cover_letter || '',
+      missingKeywords: Array.isArray(d.missing_keywords) ? d.missing_keywords : [],
+      modelVersion: d.model_version || 'ai',
+    };
+  },
+
+  async draftJobWithAI(payload: {
+    title: string;
+    industry?: string;
+    experienceLevel?: string;
+    keywords?: string[];
+  }): Promise<JobAIDraft> {
+    const res = await apiClient.post('/jobs/ai-draft', {
+      title: payload.title.trim(),
+      industry: payload.industry,
+      experience_level: payload.experienceLevel || 'mid',
+      keywords: payload.keywords || [],
+    });
+    const d = res.data;
+    return {
+      title: d.title || payload.title,
+      description: d.description || '',
+      requirements: d.requirements || '',
+      benefits: d.benefits || '',
+      requiredSkills: Array.isArray(d.required_skills) ? d.required_skills : [],
+      preferredSkills: Array.isArray(d.preferred_skills) ? d.preferred_skills : [],
+      modelVersion: d.model_version || 'ai',
+    };
+  },
+
+  async generateInterviewGuide(applicationId: string): Promise<InterviewGuide> {
+    const res = await apiClient.post(`/applications/${applicationId}/interview-guide`);
+    const d = res.data;
+    return {
+      applicationId: d.application_id,
+      executiveSummary: d.executive_summary || '',
+      strengths: Array.isArray(d.strengths) ? d.strengths : [],
+      risksToVerify: Array.isArray(d.risks_to_verify) ? d.risks_to_verify : [],
+      interviewQuestions: Array.isArray(d.interview_questions) ? d.interview_questions : [],
+      modelVersion: d.model_version || 'ai',
     };
   },
 };

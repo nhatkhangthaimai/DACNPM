@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { apiService } from '../../services/api';
-import { CV } from '../../types';
+import { CV, CVAIReview } from '../../types';
 import { useAuth } from '../../context/AuthContext';
 import { useInvalidateQueries } from '../../hooks/useQueries';
 import { PageHeader } from '../../components/layout/PageHeader';
@@ -30,6 +30,10 @@ export const CVManagement: React.FC = () => {
   const [isEditingData, setIsEditingData] = useState(false);
   const [isSavingEdit, setIsSavingEdit] = useState(false);
   const [saveSuccessMsg, setSaveSuccessMsg] = useState<string | null>(null);
+  const [aiReviewResult, setAiReviewResult] = useState<CVAIReview | null>(null);
+  const [aiReviewLoading, setAiReviewLoading] = useState(false);
+  const [aiReviewModalOpen, setAiReviewModalOpen] = useState(false);
+  const [aiReviewCvName, setAiReviewCvName] = useState('');
   const [editForm, setEditForm] = useState<{
     fullName: string;
     email: string;
@@ -150,6 +154,22 @@ export const CVManagement: React.FC = () => {
     }
   };
 
+  const handleOpenAIReview = async (cv: CV) => {
+    setAiReviewCvName(cv.fileName);
+    setAiReviewModalOpen(true);
+    setAiReviewLoading(true);
+    setAiReviewResult(null);
+    try {
+      const review = await apiService.reviewCVWithAI(cv.id);
+      setAiReviewResult(review);
+    } catch (err: any) {
+      alert(err?.response?.data?.detail || 'Không thể phân tích nhận xét CV lúc này.');
+      setAiReviewModalOpen(false);
+    } finally {
+      setAiReviewLoading(false);
+    }
+  };
+
   const handleSetPrimary = async (id: string) => {
     setCvs(prev => prev.map(c => ({ ...c, isPrimary: c.id === id })));
     try {
@@ -245,7 +265,18 @@ export const CVManagement: React.FC = () => {
               </div>
 
               {/* Actions */}
-              <div className="flex items-center gap-2.5 w-full md:w-auto justify-end pt-4 md:pt-0 border-t md:border-t-0 border-slate-100">
+              <div className="flex flex-wrap items-center gap-2.5 w-full md:w-auto justify-end pt-4 md:pt-0 border-t md:border-t-0 border-slate-100">
+                {cv.extractionStatus === 'completed' && (
+                  <Button
+                    variant="lime"
+                    size="sm"
+                    icon={<Sparkles className="w-3.5 h-3.5 text-signal-navy" />}
+                    onClick={() => handleOpenAIReview(cv)}
+                  >
+                    Nhận xét CV (AI)
+                  </Button>
+                )}
+
                 <Button
                   variant="outline"
                   size="sm"
@@ -644,6 +675,63 @@ export const CVManagement: React.FC = () => {
             </div>
           </div>
         )}
+      </Modal>
+
+      {/* AI CV Review & ATS Coach Modal */}
+      <Modal
+        isOpen={aiReviewModalOpen}
+        onClose={() => setAiReviewModalOpen(false)}
+        title="AI Nhận xét & Tối ưu CV chuẩn ATS"
+        subtitle={`Hồ sơ: ${aiReviewCvName}`}
+        maxWidth="2xl"
+      >
+        {aiReviewLoading ? (
+          <div className="py-12 text-center text-sm text-signal-slate">
+            Gemini AI đang đánh giá bố cục, từ khóa ATS và viết lại phần Tóm tắt giúp bạn...
+          </div>
+        ) : aiReviewResult ? (
+          <div className="space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-2xl bg-signal-navy text-white">
+              <div>
+                <span className="text-xs text-slate-300 block">Điểm chuẩn ATS ước tính</span>
+                <span className="font-heading text-3xl font-bold text-signal-lime">
+                  {aiReviewResult.atsScore}/100
+                </span>
+              </div>
+              <span className="text-[11px] font-mono px-2.5 py-1 rounded-full bg-signal-navy-light border border-signal-navy-border text-slate-300">
+                {aiReviewResult.modelVersion}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="p-4 rounded-2xl bg-signal-mint/10 border border-signal-mint/30 space-y-2">
+                <h4 className="font-heading font-bold text-sm text-teal-900">Điểm mạnh nổi bật</h4>
+                <ul className="space-y-1.5 text-xs text-teal-800 list-disc pl-4">
+                  {aiReviewResult.strengths.map((s, idx) => (
+                    <li key={idx}>{s}</li>
+                  ))}
+                </ul>
+              </div>
+              <div className="p-4 rounded-2xl bg-signal-coral/10 border border-signal-coral/30 space-y-2">
+                <h4 className="font-heading font-bold text-sm text-rose-900">Điểm cần cải thiện</h4>
+                <ul className="space-y-1.5 text-xs text-rose-800 list-disc pl-4">
+                  {aiReviewResult.weaknesses.map((w, idx) => (
+                    <li key={idx}>{w}</li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-signal-offwhite border border-slate-200 space-y-2">
+              <h4 className="font-heading font-bold text-sm text-signal-navy">
+                Gợi ý viết lại phần Tóm tắt (Summary)
+              </h4>
+              <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-line">
+                {aiReviewResult.suggestedSummary}
+              </p>
+            </div>
+          </div>
+        ) : null}
       </Modal>
     </div>
   );

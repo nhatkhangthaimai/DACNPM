@@ -55,10 +55,18 @@ export const LandingPage: React.FC = () => {
               <Button
                 variant="primary"
                 size="sm"
-                onClick={() => navigate(`/${role}/dashboard`)}
+                onClick={() =>
+                  navigate(
+                    role === 'admin'
+                      ? '/admin/dashboard'
+                      : role === 'recruiter'
+                      ? '/recruiter/dashboard'
+                      : '/user/home'
+                  )
+                }
                 icon={<ArrowRight className="w-3.5 h-3.5" />}
               >
-                Vào Dashboard
+                {role === 'user' || role === 'candidate' ? 'Tìm việc ngay' : 'Vào Dashboard'}
               </Button>
             ) : (
               <>
@@ -72,7 +80,7 @@ export const LandingPage: React.FC = () => {
                 <Button
                   variant="lime"
                   size="sm"
-                  onClick={() => navigate('/register/candidate')}
+                  onClick={() => navigate('/register/user')}
                 >
                   Tham gia miễn phí
                 </Button>
@@ -106,7 +114,7 @@ export const LandingPage: React.FC = () => {
           <Button
             variant="lime"
             size="lg"
-            onClick={() => navigate('/register/candidate')}
+            onClick={() => navigate('/register/user')}
             icon={<ArrowRight className="w-4 h-4 text-signal-navy" />}
           >
             Trải nghiệm Phân tích CV ngay
@@ -288,7 +296,7 @@ export const LandingPage: React.FC = () => {
           <Button
             variant="outline"
             size="md"
-            onClick={() => navigate('/candidate/jobs')}
+            onClick={() => navigate('/user/jobs')}
             icon={<ArrowRight className="w-4 h-4" />}
           >
             Xem tất cả {featuredJobs.length > 0 ? '12+' : ''} việc làm
@@ -301,9 +309,9 @@ export const LandingPage: React.FC = () => {
               key={job.id}
               job={job}
               matchScore={job.id === 'job-1' ? 92 : job.id === 'job-2' ? 86 : 80}
-              onApply={() => navigate('/candidate/jobs')}
-              onViewDetails={() => navigate('/candidate/jobs')}
-              onCheckMatch={() => navigate('/candidate/matching')}
+              onApply={() => navigate('/user/jobs')}
+              onViewDetails={() => navigate('/user/jobs')}
+              onCheckMatch={() => navigate('/user/matching')}
             />
           ))}
         </div>
@@ -355,9 +363,9 @@ export const LandingPage: React.FC = () => {
             <Button
               variant="primary"
               size="lg"
-              onClick={() => navigate('/register/candidate')}
+              onClick={() => navigate('/register/user')}
             >
-              Tạo hồ sơ Ứng viên miễn phí
+              Tạo tài khoản Tìm việc miễn phí
             </Button>
             <Button
               variant="outline"
@@ -391,12 +399,12 @@ export const LandingPage: React.FC = () => {
 
           {/* Col 2 */}
           <div className="space-y-3">
-            <h5 className="font-heading font-bold text-sm text-white">Dành cho Ứng viên</h5>
+            <h5 className="font-heading font-bold text-sm text-white">Dành cho Người tìm việc</h5>
             <ul className="space-y-2 text-xs text-slate-400">
-              <li><NavLink to="/candidate/jobs" className="hover:text-white transition-colors">Tìm kiếm việc làm</NavLink></li>
-              <li><NavLink to="/candidate/cvs" className="hover:text-white transition-colors">Tải lên & Phân tích CV</NavLink></li>
-              <li><NavLink to="/candidate/matching" className="hover:text-white transition-colors">Trung tâm So khớp AI</NavLink></li>
-              <li><NavLink to="/candidate/applications" className="hover:text-white transition-colors">Theo dõi đơn ứng tuyển</NavLink></li>
+              <li><NavLink to="/user/jobs" className="hover:text-white transition-colors">Tìm kiếm việc làm</NavLink></li>
+              <li><NavLink to="/user/cvs" className="hover:text-white transition-colors">Tải lên & Phân tích CV</NavLink></li>
+              <li><NavLink to="/user/matching" className="hover:text-white transition-colors">Kiểm tra độ hợp việc AI</NavLink></li>
+              <li><NavLink to="/user/applications" className="hover:text-white transition-colors">Theo dõi đơn ứng tuyển</NavLink></li>
             </ul>
           </div>
 

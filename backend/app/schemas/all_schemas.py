@@ -323,3 +323,45 @@ class UrlQueryResponse(BaseModel):
     required_skills: List[str] = []
     preferred_skills: List[str] = []
     extraction_method: str = "gemini_ai"
+
+
+class CVAIReviewRequest(BaseModel):
+    job_id: Optional[str] = None
+
+
+class CVAIReviewResponse(BaseModel):
+    cv_id: str
+    job_id: Optional[str] = None
+    ats_score: int
+    strengths: List[str] = []
+    weaknesses: List[str] = []
+    suggested_summary: str
+    suggested_cover_letter: str
+    missing_keywords: List[str] = []
+    model_version: str
+
+
+class JobAIDraftRequest(BaseModel):
+    title: str
+    industry: Optional[str] = None
+    experience_level: str = "mid"
+    keywords: List[str] = []
+
+
+class JobAIDraftResponse(BaseModel):
+    title: str
+    description: str
+    requirements: str
+    benefits: str
+    required_skills: List[str] = []
+    preferred_skills: List[str] = []
+    model_version: str
+
+
+class InterviewGuideResponse(BaseModel):
+    application_id: str
+    executive_summary: str
+    strengths: List[str] = []
+    risks_to_verify: List[str] = []
+    interview_questions: List[str] = []
+    model_version: str

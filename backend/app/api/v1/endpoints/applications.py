@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
 
+from app.ai.copilot import generate_interview_guide_with_ai
 from app.ai.pipeline import calculate_hybrid_match
 from app.api.v1.endpoints.jobs import extract_job_skills
 from app.api.v1.endpoints.notifications import create_in_app_notification
@@ -19,10 +20,12 @@ from app.schemas.all_schemas import (
     ApplicationResponse,
     ApplicationStatusUpdate,
     GenericMessageResponse,
+    InterviewGuideResponse,
     MatchScoreBreakdown,
 )
 
 router = APIRouter()
+_INTERVIEW_GUIDE_CACHE: Dict[str, Dict[str, Any]] = {}
 
 
 def _build_application_response(a: Application) -> ApplicationResponse:
@@ -387,3 +390,49 @@ async def schedule_interview(
         message="Lên lịch phỏng vấn thành công và đã thông báo tới ứng viên.",
         status="success"
     )
+
+
+@router.post("/{app_id}/interview-guide", response_model=InterviewGuideResponse)
+async def generate_application_interview_guide(
+    app_id: str,
+    db: AsyncSession = Depends(get_db),
+    auth_payload: Optional[dict] = Depends(get_current_user_payload),
+):
+    """Recruiter Copilot: Summarize candidate strengths/risks and generate tailored interview questions."""
+    if auth_payload and auth_payload.get("role") not in ("recruiter", "admin"):
+        raise HTTPException(status_code=403, detail="Chỉ Nhà tuyển dụng mới có quyền tạo bộ câu hỏi phỏng vấn AI.")
+
+    res = await db.execute(
+        select(Application)
+        .options(
+            selectinload(Application.job),
+            selectinload(Application.cv),
+            selectinload(Application.match_result),
+        )
+        .where(Application.id == app_id)
+    )
+    app_record = res.scalars().first()
+    if not app_record:
+        raise HTTPException(status_code=404, detail="Không tìm thấy đơn ứng tuyển.")
+
+    if auth_payload and auth_payload.get("role") == "recruiter" and app_record.job:
+        mem_res = await db.execute(select(CompanyMember).where(CompanyMember.user_id == auth_payload["sub"]))
+        company_ids = {m.company_id for m in mem_res.scalars().all()}
+        if company_ids and app_record.job.company_id not in company_ids:
+            raise HTTPException(status_code=403, detail="Bạn không có quyền truy cập hồ sơ ứng viên của công ty khác.")
+
+    cache_key = f"{app_record.id}:{app_record.cv_id}:{app_record.job_id}"
+    if cache_key in _INTERVIEW_GUIDE_CACHE:
+        return InterviewGuideResponse(application_id=app_record.id, **_INTERVIEW_GUIDE_CACHE[cache_key])
+
+    cv_parsed = (app_record.cv.parsed_data if app_record.cv and app_record.cv.parsed_data else {}) or {}
+    job_data = {"title": app_record.job.title if app_record.job else "Vị trí tuyển dụng"}
+    mr = app_record.match_result
+    breakdown = {
+        "overall_score": mr.overall_score if mr else 0,
+        "matched_skills": (mr.matched_skills if mr else []) or [],
+        "missing_required_skills": (mr.missing_required_skills if mr else []) or [],
+    }
+    guide = await generate_interview_guide_with_ai(cv_parsed, job_data, breakdown)
+    _INTERVIEW_GUIDE_CACHE[cache_key] = guide
+    return InterviewGuideResponse(application_id=app_record.id, **guide)

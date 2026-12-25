@@ -24,12 +24,23 @@ import {
 const POPULAR_TAGS = [
   'ReactJS',
   'Python',
-  'Java',
   'Kế toán',
   'Marketing',
   'UI/UX',
-  'DevOps',
-  'AI / Data',
+  'Nhân sự',
+  'Logistics',
+  'Giáo viên',
+];
+
+const INDUSTRY_CATEGORIES: { id: string; label: string; pattern?: RegExp }[] = [
+  { id: 'all', label: 'Tất cả ngành nghề' },
+  { id: 'it', label: 'CNTT / Phần mềm', pattern: /react|python|java|devops|frontend|backend|ai|data|lập trình|software|developer|engineer/i },
+  { id: 'finance', label: 'Kế toán / Tài chính', pattern: /kế toán|tài chính|kiểm toán|thuế|misa|ngân hàng/i },
+  { id: 'marketing', label: 'Marketing / Kinh doanh', pattern: /marketing|seo|content|sales|kinh doanh|bán hàng|ads/i },
+  { id: 'hr', label: 'Nhân sự / Hành chính', pattern: /nhân sự|hr|tuyển dụng|hành chính|c&b/i },
+  { id: 'design', label: 'Thiết kế / Sáng tạo', pattern: /thiết kế|design|ui|ux|figma|đồ họa|photoshop/i },
+  { id: 'edu', label: 'Giáo dục / Đào tạo', pattern: /giáo viên|giảng viên|đào tạo|ielts|trợ giảng/i },
+  { id: 'ops', label: 'Logistics / Sản xuất', pattern: /logistics|chuỗi cung ứng|kho|xây dựng|kỹ sư|cơ khí|nông nghiệp|y tế/i },
 ];
 
 const JOB_TYPE_LABELS: Record<string, string> = {
@@ -68,6 +79,7 @@ export const UserHomePage: React.FC = () => {
   const [keyword, setKeyword] = useState('');
   const [locationFilter, setLocationFilter] = useState('all');
   const [typeFilter, setTypeFilter] = useState('all');
+  const [industryFilter, setIndustryFilter] = useState('all');
   const [companyFilter, setCompanyFilter] = useState<string | null>(null);
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
 
@@ -76,6 +88,7 @@ export const UserHomePage: React.FC = () => {
   const [selectedCvId, setSelectedCvId] = useState('');
   const [coverLetter, setCoverLetter] = useState('');
   const [isApplying, setIsApplying] = useState(false);
+  const [isDraftingCover, setIsDraftingCover] = useState(false);
   const [applyFeedback, setApplyFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
 
   useEffect(() => {
@@ -96,9 +109,14 @@ export const UserHomePage: React.FC = () => {
 
   const filteredJobs = useMemo(() => {
     const q = keyword.trim().toLowerCase();
+    const activeCat = INDUSTRY_CATEGORIES.find((c) => c.id === industryFilter);
     return publishedJobs.filter((job) => {
       if (companyFilter && job.companyId !== companyFilter) return false;
       if (typeFilter !== 'all' && job.jobType !== typeFilter) return false;
+      if (activeCat?.pattern) {
+        const hay = `${job.title} ${job.description} ${(job.requiredSkills || []).join(' ')}`;
+        if (!activeCat.pattern.test(hay)) return false;
+      }
       if (locationFilter !== 'all') {
         const loc = job.location.toLowerCase();
         if (!loc.includes(locationFilter.toLowerCase())) return false;
@@ -111,7 +129,7 @@ export const UserHomePage: React.FC = () => {
         (job.requiredSkills || []).some((s) => s.toLowerCase().includes(q))
       );
     });
-  }, [publishedJobs, keyword, locationFilter, typeFilter, companyFilter]);
+  }, [publishedJobs, keyword, locationFilter, typeFilter, industryFilter, companyFilter]);
 
   const selectedJob: Job | undefined = useMemo(() => {
     if (filteredJobs.length === 0) return undefined;
@@ -129,6 +147,24 @@ export const UserHomePage: React.FC = () => {
   const handleOpenApply = () => {
     setApplyFeedback(null);
     setShowApplyModal(true);
+  };
+
+  const handleDraftCoverLetterWithAI = async () => {
+    if (!selectedJob || !selectedCvId) return;
+    setIsDraftingCover(true);
+    try {
+      const review = await apiService.reviewCVWithAI(selectedCvId, selectedJob.id);
+      if (review.suggestedCoverLetter) {
+        setCoverLetter(review.suggestedCoverLetter);
+      }
+    } catch {
+      setApplyFeedback({
+        ok: false,
+        msg: 'Không thể tạo thư giới thiệu AI từ CV này (có thể CV chưa trích xuất xong).',
+      });
+    } finally {
+      setIsDraftingCover(false);
+    }
   };
 
   const handleSubmitApply = async (e: React.FormEvent) => {
@@ -235,13 +271,14 @@ export const UserHomePage: React.FC = () => {
                 {tag}
               </button>
             ))}
-            {(keyword || companyFilter || locationFilter !== 'all' || typeFilter !== 'all') && (
+            {(keyword || companyFilter || locationFilter !== 'all' || typeFilter !== 'all' || industryFilter !== 'all') && (
               <button
                 type="button"
                 onClick={() => {
                   setKeyword('');
                   setLocationFilter('all');
                   setTypeFilter('all');
+                  setIndustryFilter('all');
                   setCompanyFilter(null);
                 }}
                 className="px-3 py-1 rounded-full text-signal-coral hover:underline font-medium"
@@ -307,8 +344,26 @@ export const UserHomePage: React.FC = () => {
           </section>
         )}
 
-        {/* Split-Pane Job Browser (ITviec signature UX) */}
+        {/* Split-Pane Job Browser (ITviec + TuyenDung43 multi-industry UX) */}
         <section id="job-explorer-section" className="space-y-4">
+          {/* Multi-industry category strip (TuyenDung43 style) */}
+          <div className="flex flex-wrap items-center gap-2">
+            {INDUSTRY_CATEGORIES.map((cat) => (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() => setIndustryFilter(cat.id)}
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
+                  industryFilter === cat.id
+                    ? 'bg-signal-lime text-signal-navy border-signal-lime shadow-sm'
+                    : 'bg-white text-signal-slate border-slate-200 hover:border-signal-navy/40'
+                }`}
+              >
+                {cat.label}
+              </button>
+            ))}
+          </div>
+
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="font-heading text-xl font-bold text-signal-navy">
@@ -587,9 +642,22 @@ export const UserHomePage: React.FC = () => {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold uppercase text-signal-slate mb-1.5">
-              Lời nhắn gửi nhà tuyển dụng (không bắt buộc)
-            </label>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="block text-xs font-semibold uppercase text-signal-slate">
+                Lời nhắn gửi nhà tuyển dụng (không bắt buộc)
+              </label>
+              {selectedCvId && (
+                <button
+                  type="button"
+                  disabled={isDraftingCover}
+                  onClick={handleDraftCoverLetterWithAI}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#5942be] hover:underline disabled:opacity-50"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  {isDraftingCover ? 'AI đang viết...' : 'AI viết giúp lời nhắn'}
+                </button>
+              )}
+            </div>
             <textarea
               rows={3}
               value={coverLetter}

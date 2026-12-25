@@ -12,6 +12,7 @@ from sqlalchemy import delete, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
+from app.ai.copilot import review_cv_with_ai
 from app.ai.pipeline import (
     extract_text_from_cv,
     gemini_extract_structured_cv,
@@ -24,8 +25,9 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import get_current_user_payload
 from app.core.storage import get_storage_service
-from app.models.entities import CV, CandidateProfile, Company, MatchResult, User
-from app.schemas.all_schemas import CVExtractedData, CVResponse
+from app.models.entities import CV, CandidateProfile, Company, Job, JobSkill, MatchResult, User
+from app.schemas.all_schemas import CVAIReviewRequest, CVAIReviewResponse, CVExtractedData, CVResponse
+from sqlalchemy.orm import selectinload
 
 router = APIRouter()
 
@@ -304,6 +306,45 @@ async def update_cv_parsed_data(
     await db.commit()
     await db.refresh(cv)
     return _to_cv_response(cv)
+
+
+@router.post("/{cv_id}/ai-review", response_model=CVAIReviewResponse)
+async def ai_review_cv(
+    cv_id: str,
+    body: Optional[CVAIReviewRequest] = Body(default=None),
+    db: AsyncSession = Depends(get_db),
+):
+    """Candidate/User AI Copilot: Evaluate CV ATS readiness and generate tailored summary & cover letter."""
+    cv = (await db.execute(select(CV).where(CV.id == cv_id))).scalars().first()
+    if not cv:
+        raise HTTPException(status_code=404, detail="Không tìm thấy CV.")
+    if cv.extraction_status in ("failed", "extraction_failed") or not cv.parsed_data:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Không thể nhận xét CV bị lỗi trích xuất. Vui lòng tải CV hợp lệ hoặc bổ sung thông tin trước.",
+        )
+
+    job_data = None
+    job_id = body.job_id if body else None
+    if job_id:
+        job = (
+            await db.execute(
+                select(Job)
+                .options(selectinload(Job.company), selectinload(Job.job_skills).selectinload(JobSkill.skill))
+                .where(Job.id == job_id)
+            )
+        ).scalars().first()
+        if job:
+            req_skills = [js.skill.name for js in (job.job_skills or []) if js.skill and js.is_required]
+            job_data = {
+                "title": job.title,
+                "company_name": job.company.name if job.company else "Quý công ty",
+                "description": job.description,
+                "required_skills": req_skills,
+            }
+
+    review = await review_cv_with_ai(cv.parsed_data, job_data)
+    return CVAIReviewResponse(cv_id=cv.id, job_id=job_id, **review)
 
 
 @router.put("/{cv_id}/primary")

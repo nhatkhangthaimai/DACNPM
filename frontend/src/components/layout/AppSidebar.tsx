@@ -39,15 +39,6 @@ export const AppSidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) =>
     { label: 'Thông tin cá nhân', path: '/user/profile', icon: UserCheck },
   ];
 
-  const candidateNav = [
-    { label: 'Tổng quan (Dashboard)', path: '/candidate/dashboard', icon: LayoutDashboard },
-    { label: 'Khám phá việc làm', path: '/candidate/jobs', icon: Search },
-    { label: 'Hồ sơ & CV của tôi', path: '/candidate/cvs', icon: FileText },
-    { label: 'Trung tâm So khớp AI', path: '/candidate/matching', icon: Sparkles, badge: 'AI' },
-    { label: 'Đơn đã ứng tuyển', path: '/candidate/applications', icon: Send },
-    { label: 'Hồ sơ cá nhân', path: '/candidate/profile', icon: UserCheck },
-  ];
-
   const recruiterNav = [
     { label: 'Dashboard Tuyển dụng', path: '/recruiter/dashboard', icon: LayoutDashboard },
     { label: 'Quản lý Tin tuyển dụng', path: '/recruiter/jobs', icon: Briefcase },
@@ -70,13 +61,11 @@ export const AppSidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) =>
       ? adminNav
       : role === 'recruiter'
       ? recruiterNav
-      : role === 'user'
-      ? userNav
-      : candidateNav;
+      : userNav;
 
   const roleLabels: Record<UserRole, string> = {
     user: 'Người dùng (User)',
-    candidate: 'Ứng viên (Candidate)',
+    candidate: 'Người dùng (User)',
     recruiter: 'Nhà tuyển dụng (Recruiter)',
     admin: 'Quản trị viên (Admin)',
   };
@@ -84,8 +73,7 @@ export const AppSidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) =>
   const handleRoleChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const nextRole = e.target.value as UserRole;
     switchDemoRole(nextRole);
-    if (nextRole === 'user') navigate('/user/home');
-    else if (nextRole === 'candidate') navigate('/candidate/dashboard');
+    if (nextRole === 'user' || nextRole === 'candidate') navigate('/user/home');
     else if (nextRole === 'recruiter') navigate('/recruiter/dashboard');
     else if (nextRole === 'admin') navigate('/admin/dashboard');
   };
@@ -144,7 +132,6 @@ export const AppSidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) =>
                   className="w-full bg-signal-navy-light text-white text-xs font-medium rounded-xl px-3 py-2 border border-signal-navy-border focus:outline-none focus:border-signal-lime cursor-pointer hover:border-signal-lime/60 transition-colors"
                 >
                   <option value="user">Người dùng: Lê Minh Tâm</option>
-                  <option value="candidate">Ứng viên: Nguyễn Văn An</option>
                   <option value="recruiter">Nhà tuyển dụng: VNG HR</option>
                   <option value="admin">Quản trị viên: Hệ thống</option>
                 </select>

@@ -438,3 +438,71 @@ class TestRegressionAndQualityFixes:
         assert out["company_name"] == "TechViet Corp"
         assert "Python" in out["required_skills"]
         assert "FastAPI" in out["required_skills"]
+
+    async def test_ai_copilot_endpoints_and_semantic_search(
+        self, client: AsyncClient, db_session: AsyncSession, monkeypatch
+    ):
+        from app.ai import copilot
+
+        monkeypatch.setattr(copilot, "_has_gemini", lambda: False)
+
+        rec_token = create_access_token(subject="test-rec-1", role=UserRole.RECRUITER)
+        user_token = create_access_token(subject="test-cand-1", role=UserRole.USER)
+
+        # 1. AI JD Draft (Recruiter)
+        draft_res = await client.post(
+            "/api/v1/jobs/ai-draft",
+            headers={"Authorization": f"Bearer {rec_token}"},
+            json={"title": "Senior Python FastAPI Developer", "experience_level": "senior", "keywords": ["Python", "FastAPI"]},
+        )
+        assert draft_res.status_code == 200
+        assert "Senior Python FastAPI Developer" in draft_res.json()["title"]
+        assert "Python" in draft_res.json()["required_skills"]
+
+        # 2. Semantic Search
+        sem_res = await client.get("/api/v1/jobs/semantic-search", params={"q": "Python FastAPI backend"})
+        assert sem_res.status_code == 200, sem_res.text
+        assert isinstance(sem_res.json(), list) and len(sem_res.json()) >= 1
+
+        # 3. CV AI Review + Application Interview Guide
+        cv = CV(
+            id="cv-copilot-1",
+            candidate_id="test-cand-1",
+            file_name="copilot_cv.pdf",
+            file_url="/uploads/copilot_cv.pdf",
+            file_size=500,
+            mime_type="application/pdf",
+            extraction_status="completed",
+            parsed_data={
+                "full_name": "Lê Minh Tâm",
+                "email": "tam@example.com",
+                "phone": "0903456789",
+                "hard_skills": ["Python", "FastAPI", "PostgreSQL", "Docker"],
+                "experience": [{"company_name": "VNTech", "job_title": "Backend Dev", "is_current": True}],
+            },
+        )
+        db_session.add(cv)
+        await db_session.commit()
+
+        rev_res = await client.post(
+            "/api/v1/cvs/cv-copilot-1/ai-review",
+            json={"job_id": "test-job-1"},
+        )
+        assert rev_res.status_code == 200
+        assert rev_res.json()["ats_score"] >= 70
+        assert len(rev_res.json()["suggested_cover_letter"]) > 20
+
+        app_res = await client.post(
+            "/api/v1/applications",
+            headers={"Authorization": f"Bearer {user_token}"},
+            json={"job_id": "test-job-1", "cv_id": "cv-copilot-1"},
+        )
+        assert app_res.status_code == 200
+        app_id = app_res.json()["id"]
+
+        guide_res = await client.post(
+            f"/api/v1/applications/{app_id}/interview-guide",
+            headers={"Authorization": f"Bearer {rec_token}"},
+        )
+        assert guide_res.status_code == 200
+        assert len(guide_res.json()["interview_questions"]) >= 3

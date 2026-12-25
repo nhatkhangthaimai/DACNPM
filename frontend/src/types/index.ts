@@ -225,3 +225,34 @@ export interface UrlExtractedJob {
   preferredSkills: string[];
   extractionMethod: string;
 }
+
+export interface CVAIReview {
+  cvId: string;
+  jobId?: string;
+  atsScore: number;
+  strengths: string[];
+  weaknesses: string[];
+  suggestedSummary: string;
+  suggestedCoverLetter: string;
+  missingKeywords: string[];
+  modelVersion: string;
+}
+
+export interface JobAIDraft {
+  title: string;
+  description: string;
+  requirements: string;
+  benefits: string;
+  requiredSkills: string[];
+  preferredSkills: string[];
+  modelVersion: string;
+}
+
+export interface InterviewGuide {
+  applicationId: string;
+  executiveSummary: string;
+  strengths: string[];
+  risksToVerify: string[];
+  interviewQuestions: string[];
+  modelVersion: string;
+}

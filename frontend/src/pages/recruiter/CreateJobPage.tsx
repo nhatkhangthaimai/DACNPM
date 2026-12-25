@@ -23,6 +23,7 @@ export const CreateJobPage: React.FC = () => {
   const [benefits, setBenefits] = useState('');
   const [quickUrl, setQuickUrl] = useState('');
   const [isQueryingUrl, setIsQueryingUrl] = useState(false);
+  const [isDraftingAI, setIsDraftingAI] = useState(false);
 
   // Skills
   const [requiredSkills, setRequiredSkills] = useState<string[]>(['ReactJS', 'TypeScript', 'FastAPI']);
@@ -63,6 +64,32 @@ export const CreateJobPage: React.FC = () => {
       );
     } finally {
       setIsQueryingUrl(false);
+    }
+  };
+
+  const handleAIDraftJob = async () => {
+    if (!title.trim()) {
+      setSubmitError('Vui lòng nhập Tiêu đề Vị trí tuyển dụng trước khi nhờ AI soạn nội dung.');
+      return;
+    }
+    setSubmitError(null);
+    setIsDraftingAI(true);
+    try {
+      const draft = await apiService.draftJobWithAI({
+        title,
+        experienceLevel,
+        keywords: requiredSkills,
+      });
+      setDescription(draft.description);
+      setRequirements(draft.requirements);
+      setBenefits(draft.benefits);
+      if (draft.requiredSkills.length > 0) {
+        setRequiredSkills(draft.requiredSkills);
+      }
+    } catch (err: any) {
+      setSubmitError(err?.response?.data?.detail || 'Không thể tạo bản nháp JD bằng AI.');
+    } finally {
+      setIsDraftingAI(false);
     }
   };
 
@@ -184,9 +211,20 @@ export const CreateJobPage: React.FC = () => {
           </div>
         )}
         <div>
-          <label className="block text-xs font-semibold uppercase text-signal-slate mb-1.5">
-            Tiêu đề Vị trí tuyển dụng *
-          </label>
+          <div className="flex items-center justify-between mb-1.5">
+            <label className="block text-xs font-semibold uppercase text-signal-slate">
+              Tiêu đề Vị trí tuyển dụng *
+            </label>
+            <button
+              type="button"
+              disabled={isDraftingAI}
+              onClick={handleAIDraftJob}
+              className="inline-flex items-center gap-1.5 text-xs font-bold text-[#5942be] hover:underline disabled:opacity-50"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              {isDraftingAI ? 'AI đang soạn JD...' : 'AI Soạn toàn bộ JD từ tiêu đề'}
+            </button>
+          </div>
           <input
             type="text"
             required
