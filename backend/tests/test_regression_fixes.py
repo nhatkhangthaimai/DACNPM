@@ -347,3 +347,94 @@ class TestRegressionAndQualityFixes:
         plain_body = sent_messages[0].get_body(preferencelist=("plain",)).get_content()
         assert "tok_reset_abc" in plain_body
         assert "https://hiresense-frontend-c8u8.onrender.com/reset-password?token=tok_reset_abc" in plain_body
+
+    async def test_register_general_user_role_and_profile(self, client: AsyncClient):
+        res = await client.post(
+            "/api/v1/auth/register/user",
+            json={
+                "email": "general.user.new@example.com",
+                "password": "password123",
+                "full_name": "Lê Minh Tâm",
+                "phone": "0903456789",
+            },
+        )
+        assert res.status_code == 200
+        body = res.json()
+        assert body["role"] == "user"
+        assert body["access_token"]
+
+        prof = await client.get(
+            "/api/v1/auth/profile",
+            headers={"Authorization": f"Bearer {body['access_token']}"},
+        )
+        assert prof.status_code == 200
+        assert prof.json()["full_name"] == "Lê Minh Tâm"
+
+    async def test_recruiter_url_query_tool_and_ssrf_guard(self, client: AsyncClient, monkeypatch):
+        from app.ai import url_extractor
+
+        cand_token = create_access_token(subject="test-cand-1", role=UserRole.USER)
+        rec_token = create_access_token(subject="test-rec-1", role=UserRole.RECRUITER)
+
+        # 1. General user/candidate blocked with 403
+        blocked = await client.post(
+            "/api/v1/jobs/extract-from-url",
+            headers={"Authorization": f"Bearer {cand_token}"},
+            json={"url": "https://example.com/job"},
+        )
+        assert blocked.status_code == 403
+
+        # 2. SSRF guard rejects localhost/private IP
+        ssrf = await client.post(
+            "/api/v1/jobs/extract-from-url",
+            headers={"Authorization": f"Bearer {rec_token}"},
+            json={"url": "http://127.0.0.1:8000/health"},
+        )
+        assert ssrf.status_code == 400
+
+        # 3. Extracts real JobPosting JSON-LD + HTML cleanly for recruiter
+        sample_html = """
+        <html>
+          <head>
+            <title>Backend Python Developer - TechViet</title>
+            <meta property="og:site_name" content="TechViet Corp" />
+            <script type="application/ld+json">
+              {"@type": "JobPosting", "title": "Backend Python Developer", "hiringOrganization": {"name": "TechViet Corp"}, "jobLocation": {"address": {"addressLocality": "TP. Hồ Chí Minh"}}}
+            </script>
+          </head>
+          <body>
+            <h1>Backend Python Developer</h1>
+            <p>Phát triển hệ thống API hiệu năng cao với Python, FastAPI, PostgreSQL và Docker tại TP. Hồ Chí Minh.</p>
+          </body>
+        </html>
+        """
+
+        class FakeResp:
+            status_code = 200
+            text = sample_html
+
+        class FakeAsyncClient:
+            def __init__(self, *args, **kwargs):
+                pass
+            async def __aenter__(self):
+                return self
+            async def __aexit__(self, *args):
+                return False
+            async def get(self, url):
+                return FakeResp()
+
+        monkeypatch.setattr(url_extractor, "validate_public_http_url", lambda raw: raw)
+        monkeypatch.setattr(url_extractor.httpx, "AsyncClient", FakeAsyncClient)
+        monkeypatch.setattr(url_extractor, "genai", None)
+
+        ok_res = await client.post(
+            "/api/v1/jobs/extract-from-url",
+            headers={"Authorization": f"Bearer {rec_token}"},
+            json={"url": "https://careers.techviet.vn/jobs/backend-python"},
+        )
+        assert ok_res.status_code == 200
+        out = ok_res.json()
+        assert out["title"] == "Backend Python Developer"
+        assert out["company_name"] == "TechViet Corp"
+        assert "Python" in out["required_skills"]
+        assert "FastAPI" in out["required_skills"]

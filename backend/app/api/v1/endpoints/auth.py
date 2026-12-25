@@ -15,7 +15,7 @@ from app.core.audit import log_audit_event
 from app.core.email import send_password_reset_email
 from app.models.entities import User, CandidateProfile, Company, CompanyMember, UserRole
 from app.schemas.all_schemas import (
-    Token, LoginRequest, RegisterCandidateRequest, RegisterRecruiterRequest,
+    Token, LoginRequest, RegisterCandidateRequest, RegisterRecruiterRequest, RegisterUserRequest,
     UserResponse, CandidateProfileResponse, CandidateProfileUpdate,
     ForgotPasswordRequest, ResetPasswordRequest, GenericMessageResponse
 )
@@ -76,6 +76,57 @@ async def login(
     )
     await db.commit()
 
+    return Token(
+        access_token=access_token,
+        token_type="bearer",
+        role=user.role,
+        user_id=user.id,
+        full_name=user.full_name,
+        email=user.email
+    )
+
+
+@router.post("/register/user", response_model=Token)
+async def register_general_user(
+    data: RegisterUserRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    _rate_limit: bool = Depends(register_rate_limiter)
+):
+    """Register a general User account with simplified portal access."""
+    result = await db.execute(select(User).where(User.email == data.email))
+    if result.scalars().first():
+        raise HTTPException(status_code=400, detail="Email này đã được sử dụng.")
+
+    user = User(
+        email=data.email,
+        hashed_password=get_password_hash(data.password),
+        full_name=data.full_name,
+        phone=data.phone,
+        role=UserRole.USER,
+        is_active=True,
+        is_verified=True,
+    )
+    db.add(user)
+    await db.flush()
+
+    profile = CandidateProfile(
+        user_id=user.id,
+        title="Người dùng mới",
+    )
+    db.add(profile)
+
+    await log_audit_event(
+        db,
+        action="auth.register_user",
+        user_id=user.id,
+        target_type="user",
+        target_id=user.id,
+        request=request
+    )
+    await db.commit()
+
+    access_token = create_access_token(subject=user.id, role=user.role)
     return Token(
         access_token=access_token,
         token_type="bearer",

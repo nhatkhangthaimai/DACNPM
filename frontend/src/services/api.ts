@@ -10,6 +10,7 @@ import {
   Job,
   JobReportItem,
   MatchScoreBreakdown,
+  UrlExtractedJob,
   User,
 } from '../types';
 import { INITIAL_APPLICATIONS, INITIAL_COMPANIES, INITIAL_CVS, INITIAL_JOBS } from './mockData';
@@ -1148,7 +1149,7 @@ export const apiService = {
       formData.append('file', file);
       if (userId) formData.append('user_id', userId);
       const res = await apiClient.post('/cvs/upload-avatar', formData);
-      return res.data.file_url;
+      return resolveMediaUrl(res.data.file_url) || res.data.file_url;
     } catch (err) {
       console.warn('Backend upload-avatar failed, fallback to local object URL:', err);
       return URL.createObjectURL(file);
@@ -1161,10 +1162,33 @@ export const apiService = {
       formData.append('file', file);
       if (companyId) formData.append('company_id', companyId);
       const res = await apiClient.post('/cvs/upload-logo', formData);
-      return res.data.logo_url;
+      return resolveMediaUrl(res.data.logo_url) || res.data.logo_url;
     } catch (err) {
       console.warn('Backend upload-logo failed, fallback to local object URL:', err);
       return URL.createObjectURL(file);
     }
+  },
+
+  // ================= REAL-WORLD URL QUERY TOOL (RECRUITER) =================
+  async extractJobFromUrl(url: string): Promise<UrlExtractedJob> {
+    const res = await apiClient.post('/jobs/extract-from-url', { url: url.trim() });
+    const d = res.data;
+    return {
+      sourceUrl: d.source_url,
+      sourceTitle: d.source_title,
+      title: d.title || '',
+      companyName: d.company_name,
+      location: d.location || 'TP. Hồ Chí Minh',
+      jobType: d.job_type || 'full_time',
+      salaryMin: d.salary_min ?? undefined,
+      salaryMax: d.salary_max ?? undefined,
+      experienceLevel: d.experience_level || 'mid',
+      description: d.description || '',
+      requirements: d.requirements || '',
+      benefits: d.benefits || '',
+      requiredSkills: Array.isArray(d.required_skills) ? d.required_skills : [],
+      preferredSkills: Array.isArray(d.preferred_skills) ? d.preferred_skills : [],
+      extractionMethod: d.extraction_method || 'heuristic_html',
+    };
   },
 };

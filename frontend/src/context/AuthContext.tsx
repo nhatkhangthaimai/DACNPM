@@ -15,6 +15,12 @@ interface AuthContextType {
   authError: string | null;
   clearAuthError: () => void;
   login: (email: string, password: string, selectedRole?: UserRole, allowDemoFallback?: boolean) => Promise<boolean>;
+  registerUser: (data: {
+    email: string;
+    fullName: string;
+    phone?: string;
+    password?: string;
+  }) => Promise<boolean>;
   registerCandidate: (data: {
     email: string;
     fullName: string;
@@ -37,6 +43,16 @@ interface AuthContextType {
 }
 
 export const DEMO_USERS: Record<UserRole, User> = {
+  user: {
+    id: 'user-general-1',
+    email: 'user.demo@hiresense.ai',
+    fullName: 'Lê Minh Tâm (Người dùng)',
+    phone: '0903 456 789',
+    role: 'user',
+    isActive: true,
+    isVerified: true,
+    createdAt: '2026-10-15T10:00:00Z',
+  },
   candidate: {
     id: 'user-cand-1',
     email: 'nguyenvanan.ai@gmail.com',
@@ -188,6 +204,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             ? 'admin'
             : cleanEmail.includes('vng') || cleanEmail.includes('recruiter') || cleanEmail.includes('hr')
             ? 'recruiter'
+            : cleanEmail.includes('user.demo')
+            ? 'user'
             : 'candidate');
         const targetUser = DEMO_USERS[roleToUse] || DEMO_USERS.candidate;
         const loggedUser: User = {
@@ -204,6 +222,45 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     setAuthError('Đăng nhập không thành công.');
+    return false;
+  };
+
+  const registerUser = async (data: {
+    email: string;
+    fullName: string;
+    phone?: string;
+    password?: string;
+  }): Promise<boolean> => {
+    setAuthError(null);
+    try {
+      const res = await postAuthWithRetry('/auth/register/user', {
+        email: data.email.trim(),
+        password: data.password || 'password123',
+        full_name: data.fullName.trim(),
+        phone: data.phone?.trim() || null,
+      });
+
+      if (res.data && res.data.access_token) {
+        const ret = res.data;
+        const newUser: User = {
+          id: ret.user_id,
+          email: ret.email,
+          fullName: ret.full_name,
+          phone: data.phone,
+          role: 'user',
+          isActive: true,
+          isVerified: true,
+          createdAt: new Date().toISOString(),
+        };
+        setUser(newUser);
+        setToken(ret.access_token);
+        setIsDemoMode(false);
+        return true;
+      }
+    } catch (err: any) {
+      setAuthError(formatAuthError(err, 'Đăng ký tài khoản người dùng thất bại.'));
+      return false;
+    }
     return false;
   };
 
@@ -359,6 +416,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         authError,
         clearAuthError,
         login,
+        registerUser,
         registerCandidate,
         registerRecruiter,
         forgotPassword,

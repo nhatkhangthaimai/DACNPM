@@ -5,7 +5,7 @@ import { UserRole } from '../../types';
 import { Button } from '../../components/ui/Button';
 import { Modal } from '../../components/ui/Modal';
 import { PasswordInput } from '../../components/ui/PasswordInput';
-import { Sparkles, Mail, ArrowRight, ShieldCheck, UserCheck, Building2, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { Sparkles, Mail, ArrowRight, ShieldCheck, UserCheck, Building2, AlertCircle, CheckCircle2, User } from 'lucide-react';
 
 export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
@@ -34,6 +34,7 @@ export const LoginPage: React.FC = () => {
       const role = savedUser ? JSON.parse(savedUser).role : selectedRole;
       if (role === 'admin') navigate('/admin/dashboard');
       else if (role === 'recruiter') navigate('/recruiter/dashboard');
+      else if (role === 'user') navigate('/user/home');
       else navigate('/candidate/dashboard');
     }
   };
@@ -41,6 +42,7 @@ export const LoginPage: React.FC = () => {
   const handleQuickDemoSelect = async (role: UserRole) => {
     setSelectedRole(role);
     const demoCreds: Record<UserRole, { email: string; path: string; name: string }> = {
+      user: { email: 'user.demo@hiresense.ai', path: '/user/home', name: 'Lê Minh Tâm (Người dùng)' },
       candidate: { email: 'nguyenvanan.ai@gmail.com', path: '/candidate/dashboard', name: 'Nguyễn Văn An' },
       recruiter: { email: 'hr.lead@vng.com.vn', path: '/recruiter/dashboard', name: 'Trần Minh Thu (VNG HR)' },
       admin: { email: 'admin@hiresense.ai', path: '/admin/dashboard', name: 'Lê Hoàng Long (Quản trị viên)' },
@@ -86,12 +88,16 @@ export const LoginPage: React.FC = () => {
         </h2>
         <p className="mt-2 text-sm text-signal-slate">
           Chưa có tài khoản?{' '}
+          <NavLink to="/register/user" className="font-semibold text-signal-navy hover:underline">
+            Đăng ký người dùng
+          </NavLink>
+          {' · '}
           <NavLink to="/register/candidate" className="font-semibold text-signal-navy hover:underline">
-            Đăng ký ứng viên
+            Ứng viên
           </NavLink>
           {' · '}
           <NavLink to="/register/recruiter" className="font-semibold text-signal-navy hover:underline">
-            Đăng ký nhà tuyển dụng
+            Nhà tuyển dụng
           </NavLink>
         </p>
       </div>
@@ -113,7 +119,17 @@ export const LoginPage: React.FC = () => {
           <p className="text-xs text-slate-300 mb-4">
             Bấm trực tiếp vào vai trò để đăng nhập trải nghiệm ngay lập tức (Mật khẩu mặc định: <code className="text-signal-lime bg-signal-navy-light px-1.5 py-0.5 rounded font-mono">password123</code>):
           </p>
-          <div className="grid grid-cols-3 gap-2.5">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <button
+              type="button"
+              onClick={() => handleQuickDemoSelect('user')}
+              className="p-3 rounded-xl bg-signal-navy-light text-center border border-signal-navy-border hover:border-signal-gold hover:bg-signal-navy-light/80 transition-all cursor-pointer group"
+            >
+              <User className="w-5 h-5 text-signal-gold mx-auto mb-1.5 group-hover:scale-110 transition-transform" />
+              <span className="text-xs font-bold block text-white">Người dùng</span>
+              <span className="text-[10px] text-slate-300 block truncate">Lê Minh Tâm</span>
+              <span className="text-[9px] text-slate-400 block truncate">user.demo@...</span>
+            </button>
             <button
               type="button"
               onClick={() => handleQuickDemoSelect('candidate')}

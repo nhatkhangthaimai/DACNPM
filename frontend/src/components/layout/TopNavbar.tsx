@@ -59,7 +59,9 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({ onToggleSidebar }) => {
         <div className="hidden sm:flex items-center gap-2 text-xs text-signal-slate font-medium">
           <span className="font-heading font-semibold text-signal-navy">HireSense AI</span>
           <span>/</span>
-          <span className="capitalize">{role} Portal</span>
+          <span className="capitalize">
+            {role === 'user' ? 'Không gian Người dùng' : `${role} Portal`}
+          </span>
         </div>
       </div>
 
@@ -135,12 +137,12 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({ onToggleSidebar }) => {
         </div>
 
         {/* Quick Action Button */}
-        {role === 'candidate' && (
+        {(role === 'candidate' || role === 'user') && (
           <Button
             variant="lime"
             size="sm"
             icon={<Sparkles className="w-4 h-4 text-signal-navy" />}
-            onClick={() => navigate('/candidate/cvs')}
+            onClick={() => navigate(role === 'user' ? '/user/cvs' : '/candidate/cvs')}
           >
             Tải lên CV
           </Button>

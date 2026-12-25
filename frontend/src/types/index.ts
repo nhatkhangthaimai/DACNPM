@@ -1,4 +1,4 @@
-export type UserRole = 'candidate' | 'recruiter' | 'admin';
+export type UserRole = 'user' | 'candidate' | 'recruiter' | 'admin';
 
 export interface User {
   id: string;
@@ -206,4 +206,22 @@ export interface JobReportItem {
   status: string;
   actionTaken?: string;
   createdAt: string;
+}
+
+export interface UrlExtractedJob {
+  sourceUrl: string;
+  sourceTitle?: string;
+  title: string;
+  companyName?: string;
+  location: string;
+  jobType: JobType;
+  salaryMin?: number;
+  salaryMax?: number;
+  experienceLevel: ExperienceLevel;
+  description: string;
+  requirements: string;
+  benefits: string;
+  requiredSkills: string[];
+  preferredSkills: string[];
+  extractionMethod: string;
 }

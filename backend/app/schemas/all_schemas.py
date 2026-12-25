@@ -32,6 +32,13 @@ class RegisterCandidateRequest(BaseModel):
     title: Optional[str] = None
 
 
+class RegisterUserRequest(BaseModel):
+    email: EmailStr
+    password: str
+    full_name: str
+    phone: Optional[str] = None
+
+
 class RegisterRecruiterRequest(BaseModel):
     email: EmailStr
     password: str
@@ -294,3 +301,25 @@ class ApplicationResponse(BaseModel):
 class MatchRequest(BaseModel):
     job_id: str
     cv_id: str
+
+
+class UrlQueryRequest(BaseModel):
+    url: str
+
+
+class UrlQueryResponse(BaseModel):
+    source_url: str
+    source_title: Optional[str] = None
+    title: str
+    company_name: Optional[str] = None
+    location: str = "TP.HCM"
+    job_type: str = "full_time"
+    salary_min: Optional[int] = None
+    salary_max: Optional[int] = None
+    experience_level: str = "mid"
+    description: str
+    requirements: str
+    benefits: str = ""
+    required_skills: List[str] = []
+    preferred_skills: List[str] = []
+    extraction_method: str = "gemini_ai"

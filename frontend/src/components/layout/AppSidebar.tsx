@@ -16,7 +16,9 @@ import {
   CheckSquare,
   BarChart3,
   LogOut,
-  ExternalLink
+  ExternalLink,
+  Home,
+  Link2
 } from 'lucide-react';
 
 interface SidebarProps {
@@ -27,6 +29,15 @@ interface SidebarProps {
 export const AppSidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
   const { user, role, isDemoMode, switchDemoRole, logout } = useAuth();
   const navigate = useNavigate();
+
+  const userNav = [
+    { label: 'Trang chủ của tôi', path: '/user/home', icon: Home },
+    { label: 'Tìm việc làm', path: '/user/jobs', icon: Search },
+    { label: 'CV của tôi', path: '/user/cvs', icon: FileText },
+    { label: 'Kiểm tra độ hợp việc', path: '/user/matching', icon: Sparkles, badge: 'AI' },
+    { label: 'Việc đã nộp', path: '/user/applications', icon: Send },
+    { label: 'Thông tin cá nhân', path: '/user/profile', icon: UserCheck },
+  ];
 
   const candidateNav = [
     { label: 'Tổng quan (Dashboard)', path: '/candidate/dashboard', icon: LayoutDashboard },
@@ -41,6 +52,7 @@ export const AppSidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) =>
     { label: 'Dashboard Tuyển dụng', path: '/recruiter/dashboard', icon: LayoutDashboard },
     { label: 'Quản lý Tin tuyển dụng', path: '/recruiter/jobs', icon: Briefcase },
     { label: 'Đăng tin JD mới', path: '/recruiter/jobs/new', icon: PlusCircle },
+    { label: 'Lấy dữ liệu từ Link', path: '/recruiter/link-query', icon: Link2, badge: 'Tool' },
     { label: 'Xếp hạng Ứng viên', path: '/recruiter/applications', icon: Users, badge: 'AI' },
     { label: 'Hồ sơ Doanh nghiệp', path: '/recruiter/company', icon: Building2 },
   ];
@@ -53,9 +65,17 @@ export const AppSidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) =>
     { label: 'Báo cáo & Thống kê AI', path: '/admin/reports', icon: BarChart3 },
   ];
 
-  const currentNav = role === 'admin' ? adminNav : role === 'recruiter' ? recruiterNav : candidateNav;
+  const currentNav =
+    role === 'admin'
+      ? adminNav
+      : role === 'recruiter'
+      ? recruiterNav
+      : role === 'user'
+      ? userNav
+      : candidateNav;
 
   const roleLabels: Record<UserRole, string> = {
+    user: 'Người dùng (User)',
     candidate: 'Ứng viên (Candidate)',
     recruiter: 'Nhà tuyển dụng (Recruiter)',
     admin: 'Quản trị viên (Admin)',
@@ -64,7 +84,8 @@ export const AppSidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) =>
   const handleRoleChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const nextRole = e.target.value as UserRole;
     switchDemoRole(nextRole);
-    if (nextRole === 'candidate') navigate('/candidate/dashboard');
+    if (nextRole === 'user') navigate('/user/home');
+    else if (nextRole === 'candidate') navigate('/candidate/dashboard');
     else if (nextRole === 'recruiter') navigate('/recruiter/dashboard');
     else if (nextRole === 'admin') navigate('/admin/dashboard');
   };
@@ -122,6 +143,7 @@ export const AppSidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) =>
                   onChange={handleRoleChange}
                   className="w-full bg-signal-navy-light text-white text-xs font-medium rounded-xl px-3 py-2 border border-signal-navy-border focus:outline-none focus:border-signal-lime cursor-pointer hover:border-signal-lime/60 transition-colors"
                 >
+                  <option value="user">Người dùng: Lê Minh Tâm</option>
                   <option value="candidate">Ứng viên: Nguyễn Văn An</option>
                   <option value="recruiter">Nhà tuyển dụng: VNG HR</option>
                   <option value="admin">Quản trị viên: Hệ thống</option>

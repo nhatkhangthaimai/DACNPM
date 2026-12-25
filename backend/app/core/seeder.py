@@ -81,6 +81,33 @@ async def seed_all_multi_industry_data(session: AsyncSession) -> Dict[str, int]:
         )
         session.add(profile)
 
+    # Base Demo General User (Người dùng phổ thông)
+    gen_res = await session.execute(select(User).where(User.email == "user.demo@hiresense.ai"))
+    gen_user = gen_res.scalars().first()
+    if not gen_user:
+        gen_user = User(
+            id="user-general-1",
+            email="user.demo@hiresense.ai",
+            hashed_password=demo_password_hash,
+            full_name="Lê Minh Tâm (Người dùng)",
+            phone="0903 456 789",
+            role=UserRole.USER,
+            is_active=True,
+            is_verified=True,
+        )
+        session.add(gen_user)
+        await session.flush()
+
+        gen_profile = CandidateProfile(
+            id="profile-user-1",
+            user_id=gen_user.id,
+            title="Người tìm việc",
+            bio="Tìm kiếm cơ hội việc làm phù hợp.",
+            location="TP.HCM",
+            years_of_experience=1.0,
+        )
+        session.add(gen_profile)
+
     # Base Demo Recruiter (VNG HR)
     vng_res = await session.execute(select(User).where(User.email == "hr.lead@vng.com.vn"))
     vng_user = vng_res.scalars().first()

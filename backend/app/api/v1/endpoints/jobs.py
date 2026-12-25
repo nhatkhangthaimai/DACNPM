@@ -10,12 +10,13 @@ from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
 
 from app.ai.pipeline import COMMON_MULTI_INDUSTRY_SKILLS, normalize_skill
+from app.ai.url_extractor import query_and_extract_job_from_url
 from app.core.audit import log_audit_event
 from app.core.database import get_db
 from app.core.scam_detector import analyze_job_scam_risk
 from app.core.security import get_current_user_payload
 from app.models.entities import Company, CompanyMember, Job, JobReport, JobSkill, JobStatus, MatchResult, Skill
-from app.schemas.all_schemas import GenericMessageResponse, JobCreate, JobResponse, JobUpdate
+from app.schemas.all_schemas import GenericMessageResponse, JobCreate, JobResponse, JobUpdate, UrlQueryRequest, UrlQueryResponse
 
 # Pre-compile regexes once for high-throughput job listing
 _COMPILED_SKILLS = [
@@ -494,3 +495,35 @@ async def update_job(
         override_required=override_req,
         override_preferred=override_pref,
     )
+
+
+@router.post("/extract-from-url", response_model=UrlQueryResponse)
+async def extract_job_from_url(
+    data: UrlQueryRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    auth_payload: Optional[dict] = Depends(get_current_user_payload),
+):
+    """Recruiter tool: fetch a real-world webpage URL and extract structured job details."""
+    if auth_payload and auth_payload.get("role") not in ("recruiter", "admin"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Chỉ Nhà tuyển dụng hoặc Quản trị viên mới có quyền sử dụng công cụ truy vấn URL.",
+        )
+
+    try:
+        extracted = await query_and_extract_job_from_url(data.url)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+    await log_audit_event(
+        db,
+        action="job.url_queried",
+        user_id=auth_payload.get("sub") if auth_payload else None,
+        target_type="url",
+        target_id=extracted.get("source_url", "")[:100],
+        details={"method": extracted.get("extraction_method")},
+        request=request,
+    )
+    await db.commit()
+    return UrlQueryResponse(**extracted)

@@ -33,6 +33,7 @@ def utc_now():
 
 
 class UserRole:
+    USER = "user"
     CANDIDATE = "candidate"
     RECRUITER = "recruiter"
     ADMIN = "admin"
