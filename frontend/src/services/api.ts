@@ -763,6 +763,19 @@ export const apiService = {
     return mapMatchBreakdown(res.data);
   },
 
+  async getAllCVMatchResults(cvId: string): Promise<Array<{ jobId: string; breakdown: MatchScoreBreakdown }>> {
+    try {
+      const res = await apiClient.get('/matching/results', { params: { cv_id: cvId } });
+      if (!Array.isArray(res.data)) return [];
+      return res.data.map((item: any) => ({
+        jobId: item.job_id || item.jobId,
+        breakdown: mapMatchBreakdown(item),
+      }));
+    } catch {
+      return [];
+    }
+  },
+
   // ================= APPLICATIONS =================
   async applyToJob(jobId: string, cvId: string, coverLetter?: string): Promise<Application> {
     try {

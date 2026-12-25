@@ -119,6 +119,58 @@ export const JobDiscovery: React.FC = () => {
     return cvs.find(c => c.isPrimary) || cvs[0] || null;
   }, [cvs]);
 
+  // Backend-authoritative match results (same source of truth as Recruiter view)
+  const [serverMatchMap, setServerMatchMap] = useState<Map<string, MatchScoreBreakdown>>(new Map());
+  const [isLoadingDetailMatch, setIsLoadingDetailMatch] = useState(false);
+
+  // Load stored backend match results for primary CV so job cards match Recruiter view
+  useEffect(() => {
+    if (!primaryCv?.id || primaryCv.extractionStatus !== 'completed') {
+      setServerMatchMap(new Map());
+      return;
+    }
+    let cancelled = false;
+    apiService.getAllCVMatchResults(primaryCv.id).then((results) => {
+      if (cancelled) return;
+      const next = new Map<string, MatchScoreBreakdown>();
+      for (const r of results) {
+        if (r.jobId) next.set(r.jobId, r.breakdown);
+      }
+      setServerMatchMap(next);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [primaryCv?.id, primaryCv?.extractionStatus]);
+
+  // When opening Job Detail modal, fetch exact backend calculation so scores match Recruiter 100%
+  useEffect(() => {
+    if (!selectedJobForDetail?.id || !primaryCv?.id || primaryCv.extractionStatus !== 'completed') {
+      setIsLoadingDetailMatch(false);
+      return;
+    }
+    let cancelled = false;
+    setIsLoadingDetailMatch(true);
+    apiService.calculateMatchViaBackend(primaryCv.id, selectedJobForDetail.id)
+      .then((breakdown) => {
+        if (cancelled) return;
+        setServerMatchMap((prev) => {
+          const next = new Map(prev);
+          next.set(selectedJobForDetail.id, breakdown);
+          return next;
+        });
+      })
+      .catch((err) => {
+        console.warn('Backend match fetch fallback to preview:', err?.message);
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingDetailMatch(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedJobForDetail?.id, primaryCv?.id, primaryCv?.extractionStatus]);
+
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setDebouncedSearch(searchQuery);
@@ -135,11 +187,16 @@ export const JobDiscovery: React.FC = () => {
     setSortBy('newest');
   };
 
-  // Pre-calculate match scores for all loaded jobs against candidate's primary CV
+  // Pre-calculate match scores for loaded jobs (prefer backend-authoritative results over local preview)
   const jobMatchMap = useMemo(() => {
     const map = new Map<string, MatchScoreBreakdown>();
     if (!primaryCv) return map;
     for (const job of jobs) {
+      const serverBreakdown = serverMatchMap.get(job.id);
+      if (serverBreakdown) {
+        map.set(job.id, serverBreakdown);
+        continue;
+      }
       try {
         const breakdown = apiService.calculateMatchScore(primaryCv, job);
         map.set(job.id, breakdown);
@@ -148,7 +205,7 @@ export const JobDiscovery: React.FC = () => {
       }
     }
     return map;
-  }, [jobs, primaryCv]);
+  }, [jobs, primaryCv, serverMatchMap]);
 
   // Client-side sorting & secondary filtering if needed
   const displayJobs = useMemo(() => {
@@ -210,7 +267,7 @@ export const JobDiscovery: React.FC = () => {
   };
 
   const selectedJobBreakdown = selectedJobForDetail
-    ? jobMatchMap.get(selectedJobForDetail.id)
+    ? (serverMatchMap.get(selectedJobForDetail.id) || jobMatchMap.get(selectedJobForDetail.id))
     : null;
 
   return (
@@ -465,7 +522,7 @@ export const JobDiscovery: React.FC = () => {
         ) : displayJobs.length > 0 ? (
           displayJobs.map((job) => {
             const breakdown = jobMatchMap.get(job.id);
-            const score = breakdown?.overallScore;
+            const score = breakdown?.overallScore !== undefined ? Math.round(breakdown.overallScore) : undefined;
             return (
               <JobCard
                 key={job.id}
@@ -531,22 +588,22 @@ export const JobDiscovery: React.FC = () => {
                     </h5>
                   </div>
                   <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-signal-navy text-signal-lime text-xs font-bold">
-                    <span>{selectedJobBreakdown.overallScore}% Tổng thể</span>
+                    <span>{isLoadingDetailMatch ? 'Đang đồng bộ...' : `${Math.round(selectedJobBreakdown.overallScore)}% Tổng thể`}</span>
                   </div>
                 </div>
 
                 <div className="grid grid-cols-3 gap-2 text-center text-xs">
                   <div className="bg-white p-2.5 rounded-xl border border-slate-200">
                     <span className="block text-slate-500 text-[10px] uppercase font-bold">Kỹ năng cốt lõi (50%)</span>
-                    <span className="font-bold text-sm text-signal-navy">{selectedJobBreakdown.hardSkillsScore}%</span>
+                    <span className="font-bold text-sm text-signal-navy">{Math.round(selectedJobBreakdown.hardSkillsScore)}%</span>
                   </div>
                   <div className="bg-white p-2.5 rounded-xl border border-slate-200">
                     <span className="block text-slate-500 text-[10px] uppercase font-bold">Ngữ nghĩa Gemini (30%)</span>
-                    <span className="font-bold text-sm text-signal-navy">{selectedJobBreakdown.semanticScore}%</span>
+                    <span className="font-bold text-sm text-signal-navy">{Math.round(selectedJobBreakdown.semanticScore)}%</span>
                   </div>
                   <div className="bg-white p-2.5 rounded-xl border border-slate-200">
                     <span className="block text-slate-500 text-[10px] uppercase font-bold">Kinh nghiệm (20%)</span>
-                    <span className="font-bold text-sm text-signal-navy">{selectedJobBreakdown.experienceScore}%</span>
+                    <span className="font-bold text-sm text-signal-navy">{Math.round(selectedJobBreakdown.experienceScore)}%</span>
                   </div>
                 </div>
 
@@ -574,12 +631,27 @@ export const JobDiscovery: React.FC = () => {
                 {selectedJobBreakdown.missingRequiredSkills.length > 0 && (
                   <div>
                     <span className="text-[11px] font-bold text-rose-800 uppercase block mb-1">
-                      Kỹ năng cần bổ sung ({selectedJobBreakdown.missingRequiredSkills.length}):
+                      Kỹ năng bắt buộc cần bổ sung ({selectedJobBreakdown.missingRequiredSkills.length}):
                     </span>
                     <div className="flex flex-wrap gap-1.5">
                       {selectedJobBreakdown.missingRequiredSkills.map((sk, idx) => (
                         <span key={idx} className="text-[11px] px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 font-medium">
                           ✕ {sk}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {selectedJobBreakdown.missingPreferredSkills && selectedJobBreakdown.missingPreferredSkills.length > 0 && (
+                  <div>
+                    <span className="text-[11px] font-bold text-amber-800 uppercase block mb-1">
+                      Kỹ năng ưu tiên thêm ({selectedJobBreakdown.missingPreferredSkills.length}):
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {selectedJobBreakdown.missingPreferredSkills.map((sk, idx) => (
+                        <span key={idx} className="text-[11px] px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 font-medium">
+                          + {sk}
                         </span>
                       ))}
                     </div>
