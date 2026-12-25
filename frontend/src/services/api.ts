@@ -510,6 +510,11 @@ export const apiService = {
   },
 
   // ================= CVS =================
+  async getCVById(cvId: string): Promise<CV> {
+    const res = await apiClient.get(`/cvs/${cvId}`);
+    return mapServerCV(res.data);
+  },
+
   async getCandidateCVs(candidateId: string, signal?: AbortSignal): Promise<CV[]> {
     try {
       const res = await apiClient.get('/cvs', { params: { candidate_id: candidateId }, signal });

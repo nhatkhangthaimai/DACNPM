@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { apiService } from '../../services/api';
-import { Application, Job } from '../../types';
+import { Application, CV, Job } from '../../types';
 import { useAuth } from '../../context/AuthContext';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { MatchScoreRing } from '../../components/ui/MatchScoreRing';
@@ -8,7 +8,7 @@ import { StatusBadge } from '../../components/ui/SkillBadge';
 import { Button } from '../../components/ui/Button';
 import { Modal } from '../../components/ui/Modal';
 import { SkillGapPanel } from '../../components/ui/SkillGapPanel';
-import { Sparkles, Users } from 'lucide-react';
+import { Sparkles, Users, FileText, ExternalLink, Mail, Phone, MapPin, Briefcase, GraduationCap, Award, Globe } from 'lucide-react';
 
 export const CandidateRanking: React.FC = () => {
   const { user } = useAuth();
@@ -18,6 +18,31 @@ export const CandidateRanking: React.FC = () => {
   const [sortBy, setSortBy] = useState<'newest' | 'score'>('newest');
   const [selectedAppForReport, setSelectedAppForReport] = useState<Application | null>(null);
   const [internalNotesEdit, setInternalNotesEdit] = useState('');
+
+  // CV Viewer Modal state
+  const [selectedAppForCV, setSelectedAppForCV] = useState<Application | null>(null);
+  const [viewingCV, setViewingCV] = useState<CV | null>(null);
+  const [isLoadingCV, setIsLoadingCV] = useState(false);
+  const [cvError, setCvError] = useState<string | null>(null);
+
+  const handleOpenCV = async (app: Application) => {
+    setSelectedAppForCV(app);
+    setViewingCV(null);
+    setCvError(null);
+    if (!app.cvId) {
+      setCvError('Không tìm thấy mã CV gắn với đơn ứng tuyển này.');
+      return;
+    }
+    setIsLoadingCV(true);
+    try {
+      const cvData = await apiService.getCVById(app.cvId);
+      setViewingCV(cvData);
+    } catch (err: any) {
+      setCvError(err?.response?.data?.detail || 'Không thể tải thông tin CV từ máy chủ.');
+    } finally {
+      setIsLoadingCV(false);
+    }
+  };
 
   useEffect(() => {
     loadData();
@@ -146,6 +171,15 @@ export const CandidateRanking: React.FC = () => {
               <Button
                 variant="outline"
                 size="sm"
+                icon={<FileText className="w-3.5 h-3.5 text-signal-navy" />}
+                onClick={() => handleOpenCV(app)}
+              >
+                Xem CV
+              </Button>
+
+              <Button
+                variant="outline"
+                size="sm"
                 icon={<Sparkles className="w-3.5 h-3.5 text-signal-navy" />}
                 onClick={() => {
                   setSelectedAppForReport(app);
@@ -177,6 +211,230 @@ export const CandidateRanking: React.FC = () => {
           </div>
         )}
       </div>
+
+      {/* Candidate CV Viewer Modal */}
+      <Modal
+        isOpen={!!selectedAppForCV}
+        onClose={() => {
+          setSelectedAppForCV(null);
+          setViewingCV(null);
+          setCvError(null);
+        }}
+        title={`Hồ sơ CV: ${selectedAppForCV?.candidateName || ''}`}
+        subtitle={`Ứng tuyển vị trí: ${selectedAppForCV?.jobTitle || ''}`}
+        maxWidth="2xl"
+      >
+        {isLoadingCV ? (
+          <div className="py-12 text-center text-sm text-signal-slate">
+            Đang tải nội dung CV từ hệ thống...
+          </div>
+        ) : cvError ? (
+          <div className="p-6 bg-rose-50 border border-rose-200 rounded-2xl text-center text-sm text-rose-700">
+            {cvError}
+          </div>
+        ) : viewingCV ? (
+          <div className="space-y-5 max-h-[75vh] overflow-y-auto pr-1">
+            {/* File header & download/open action */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl bg-signal-offwhite border border-slate-200">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-signal-navy text-signal-lime flex items-center justify-center shrink-0">
+                  <FileText className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-sm font-bold text-signal-navy truncate">
+                    {viewingCV.fileName}
+                  </div>
+                  <div className="text-xs text-signal-slate">
+                    {(viewingCV.fileSize / 1024).toFixed(1)} KB · Trạng thái trích xuất:{' '}
+                    <span className="font-semibold text-emerald-700">
+                      {viewingCV.extractionStatus === 'completed' ? 'Hoàn tất' : viewingCV.extractionStatus}
+                    </span>
+                  </div>
+                </div>
+              </div>
+              {viewingCV.fileUrl && (
+                <a
+                  href={viewingCV.fileUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-signal-navy text-signal-lime text-xs font-bold hover:opacity-90 transition-opacity shrink-0"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  Mở / Tải file gốc
+                </a>
+              )}
+            </div>
+
+            {viewingCV.parsedData ? (
+              <div className="space-y-5">
+                {/* Contact info */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs text-slate-700 bg-white p-4 rounded-2xl border border-slate-200/80">
+                  <div className="flex items-center gap-2">
+                    <Mail className="w-4 h-4 text-slate-400 shrink-0" />
+                    <span className="truncate">{viewingCV.parsedData.email || selectedAppForCV?.candidateEmail || 'Chưa cập nhật'}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Phone className="w-4 h-4 text-slate-400 shrink-0" />
+                    <span>{viewingCV.parsedData.phone || 'Chưa cập nhật'}</span>
+                  </div>
+                  {viewingCV.parsedData.address && (
+                    <div className="flex items-center gap-2 sm:col-span-2">
+                      <MapPin className="w-4 h-4 text-slate-400 shrink-0" />
+                      <span>{viewingCV.parsedData.address}</span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Summary */}
+                {viewingCV.parsedData.summary && (
+                  <div>
+                    <h5 className="text-xs font-bold uppercase text-signal-navy tracking-wider mb-1.5">
+                      Giới thiệu bản thân
+                    </h5>
+                    <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-line bg-slate-50 p-3.5 rounded-xl border border-slate-200/80">
+                      {viewingCV.parsedData.summary}
+                    </p>
+                  </div>
+                )}
+
+                {/* Hard Skills */}
+                {viewingCV.parsedData.hardSkills && viewingCV.parsedData.hardSkills.length > 0 && (
+                  <div>
+                    <h5 className="text-xs font-bold uppercase text-signal-navy tracking-wider mb-2">
+                      Kỹ năng chuyên môn ({viewingCV.parsedData.hardSkills.length})
+                    </h5>
+                    <div className="flex flex-wrap gap-1.5">
+                      {viewingCV.parsedData.hardSkills.map((sk, idx) => (
+                        <span key={idx} className="text-xs px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 font-semibold">
+                          {sk}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Soft Skills */}
+                {viewingCV.parsedData.softSkills && viewingCV.parsedData.softSkills.length > 0 && (
+                  <div>
+                    <h5 className="text-xs font-bold uppercase text-signal-navy tracking-wider mb-2">
+                      Kỹ năng mềm ({viewingCV.parsedData.softSkills.length})
+                    </h5>
+                    <div className="flex flex-wrap gap-1.5">
+                      {viewingCV.parsedData.softSkills.map((sk, idx) => (
+                        <span key={idx} className="text-xs px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200 text-slate-700 font-medium">
+                          {sk}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Experience */}
+                {viewingCV.parsedData.experience && viewingCV.parsedData.experience.length > 0 && (
+                  <div>
+                    <h5 className="text-xs font-bold uppercase text-signal-navy tracking-wider mb-2 flex items-center gap-1.5">
+                      <Briefcase className="w-3.5 h-3.5" /> Kinh nghiệm làm việc
+                    </h5>
+                    <div className="space-y-2.5">
+                      {viewingCV.parsedData.experience.map((exp: any, idx: number) => (
+                        <div key={idx} className="p-3.5 rounded-xl bg-white border border-slate-200/80 text-xs">
+                          <div className="font-bold text-signal-navy">
+                            {exp.job_title || exp.jobTitle || 'Vị trí'} — {exp.company_name || exp.companyName || ''}
+                          </div>
+                          {(exp.start_date || exp.startDate || exp.end_date || exp.endDate) && (
+                            <div className="text-slate-500 text-[11px] mt-0.5">
+                              {exp.start_date || exp.startDate || ''} - {exp.end_date || exp.endDate || 'Hiện tại'}
+                            </div>
+                          )}
+                          {exp.description && (
+                            <p className="text-slate-600 mt-1.5 leading-relaxed whitespace-pre-line">
+                              {exp.description}
+                            </p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Education */}
+                {viewingCV.parsedData.education && viewingCV.parsedData.education.length > 0 && (
+                  <div>
+                    <h5 className="text-xs font-bold uppercase text-signal-navy tracking-wider mb-2 flex items-center gap-1.5">
+                      <GraduationCap className="w-3.5 h-3.5" /> Học vấn
+                    </h5>
+                    <div className="space-y-2">
+                      {viewingCV.parsedData.education.map((edu: any, idx: number) => (
+                        <div key={idx} className="p-3.5 rounded-xl bg-white border border-slate-200/80 text-xs">
+                          <div className="font-bold text-signal-navy">
+                            {edu.institution || 'Trường học'}
+                          </div>
+                          <div className="text-slate-600 mt-0.5">
+                            {[edu.degree, edu.field_of_study || edu.fieldOfStudy].filter(Boolean).join(' · ')}
+                            {edu.gpa ? ` · GPA: ${edu.gpa}` : ''}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Certifications */}
+                {viewingCV.parsedData.certifications && viewingCV.parsedData.certifications.length > 0 && (
+                  <div>
+                    <h5 className="text-xs font-bold uppercase text-signal-navy tracking-wider mb-1.5 flex items-center gap-1.5">
+                      <Award className="w-3.5 h-3.5" /> Chứng chỉ
+                    </h5>
+                    <ul className="list-disc pl-5 text-xs text-slate-700 space-y-1">
+                      {viewingCV.parsedData.certifications.map((cert: string, idx: number) => (
+                        <li key={idx}>{cert}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {/* Languages */}
+                {viewingCV.parsedData.languages && viewingCV.parsedData.languages.length > 0 && (
+                  <div>
+                    <h5 className="text-xs font-bold uppercase text-signal-navy tracking-wider mb-1.5 flex items-center gap-1.5">
+                      <Globe className="w-3.5 h-3.5" /> Ngoại ngữ
+                    </h5>
+                    <div className="flex flex-wrap gap-1.5">
+                      {viewingCV.parsedData.languages.map((lang: string, idx: number) => (
+                        <span key={idx} className="text-xs px-2.5 py-1 rounded-lg bg-blue-50 border border-blue-200 text-blue-800 font-medium">
+                          {lang}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="p-6 bg-amber-50 border border-amber-200 rounded-2xl text-xs text-amber-900">
+                CV này chưa có dữ liệu trích xuất có cấu trúc. Bạn có thể bấm nút <strong>Mở / Tải file gốc</strong> ở trên để xem trực tiếp.
+              </div>
+            )}
+
+            {/* Cover letter if present */}
+            {selectedAppForCV?.coverLetter && (
+              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200">
+                <h5 className="text-xs font-bold uppercase text-signal-navy tracking-wider mb-1.5">
+                  Thư giới thiệu (Cover Letter)
+                </h5>
+                <p className="text-xs text-slate-700 italic whitespace-pre-line">
+                  {selectedAppForCV.coverLetter}
+                </p>
+              </div>
+            )}
+
+            <div className="pt-3 border-t border-slate-100 flex justify-end">
+              <Button variant="primary" size="sm" onClick={() => setSelectedAppForCV(null)}>
+                Đóng
+              </Button>
+            </div>
+          </div>
+        ) : null}
+      </Modal>
 
       {/* AI Report & Recruiter Review Modal */}
       <Modal
