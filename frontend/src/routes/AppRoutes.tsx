@@ -29,6 +29,7 @@ const TermsOfServicePage = lazy(() => import('../pages/public/TermsOfServicePage
 
 // User Portal (Simplified, jargon-free)
 const UserHomePage = lazy(() => import('../pages/user/UserHomePage').then(m => ({ default: m.UserHomePage })));
+const CompanyDetailPage = lazy(() => import('../pages/user/CompanyDetailPage').then(m => ({ default: m.CompanyDetailPage })));
 
 // Shared Job-Seeker Sub-pages (used inside ITviec-style UserPortalLayout)
 const JobDiscovery = lazy(() => import('../pages/candidate/JobDiscovery').then(m => ({ default: m.JobDiscovery })));
@@ -70,6 +71,7 @@ export const AppRoutes: React.FC = () => {
         <Route path="/user" element={<UserPortalLayout />}>
           <Route index element={<Navigate to="/user/home" replace />} />
           <Route path="home" element={<UserHomePage />} />
+          <Route path="companies/:id" element={<CompanyDetailPage />} />
           <Route path="jobs" element={<div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8"><JobDiscovery /></div>} />
           <Route path="cvs" element={<RequireUserAuth><div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8"><CVManagement /></div></RequireUserAuth>} />
           <Route path="matching" element={<RequireUserAuth><div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8"><JobMatchingCenter /></div></RequireUserAuth>} />

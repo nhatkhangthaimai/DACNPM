@@ -16,7 +16,7 @@ from app.core.audit import log_audit_event
 from app.core.database import get_db
 from app.core.scam_detector import analyze_job_scam_risk
 from app.core.security import get_current_user_payload
-from app.models.entities import Company, CompanyMember, Job, JobReport, JobSkill, JobStatus, MatchResult, Skill
+from app.models.entities import Company, CompanyMember, Job, JobReport, JobSkill, JobStatus, MatchResult, SavedJob, Skill
 from app.schemas.all_schemas import (
     GenericMessageResponse,
     JobAIDraftRequest,
@@ -296,6 +296,54 @@ async def semantic_search_jobs(
 
     scored.sort(key=lambda pair: pair[0], reverse=True)
     return [_build_job_response(j) for _, j in scored[:limit]]
+
+
+@router.get("/saved", response_model=List[JobResponse])
+async def list_saved_jobs(
+    db: AsyncSession = Depends(get_db),
+    auth_payload: Optional[dict] = Depends(get_current_user_payload),
+):
+    """List jobs bookmarked by the current authenticated user."""
+    if not auth_payload or not auth_payload.get("sub"):
+        return []
+    user_id = auth_payload["sub"]
+    res = await db.execute(
+        select(Job)
+        .join(SavedJob, SavedJob.job_id == Job.id)
+        .options(selectinload(Job.company), selectinload(Job.job_skills).selectinload(JobSkill.skill))
+        .where(SavedJob.user_id == user_id)
+        .order_by(SavedJob.created_at.desc())
+    )
+    return [_build_job_response(j) for j in res.scalars().all()]
+
+
+@router.post("/{job_id}/save")
+async def toggle_save_job(
+    job_id: str,
+    db: AsyncSession = Depends(get_db),
+    auth_payload: Optional[dict] = Depends(get_current_user_payload),
+):
+    """Toggle bookmark/save status for a job."""
+    if not auth_payload or not auth_payload.get("sub"):
+        raise HTTPException(status_code=401, detail="Vui lòng đăng nhập để lưu việc làm.")
+    user_id = auth_payload["sub"]
+
+    job_exists = (await db.execute(select(Job.id).where(Job.id == job_id))).scalar_one_or_none()
+    if not job_exists:
+        raise HTTPException(status_code=404, detail="Không tìm thấy tin tuyển dụng.")
+
+    existing = (await db.execute(
+        select(SavedJob).where(SavedJob.user_id == user_id, SavedJob.job_id == job_id)
+    )).scalars().first()
+
+    if existing:
+        await db.delete(existing)
+        await db.commit()
+        return {"saved": False, "job_id": job_id, "message": "Đã bỏ lưu việc làm."}
+
+    db.add(SavedJob(user_id=user_id, job_id=job_id))
+    await db.commit()
+    return {"saved": True, "job_id": job_id, "message": "Đã lưu việc làm vào danh sách yêu thích."}
 
 
 @router.get("/{job_id}", response_model=JobResponse)

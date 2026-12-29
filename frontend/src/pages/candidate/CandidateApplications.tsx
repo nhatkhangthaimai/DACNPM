@@ -76,6 +76,18 @@ export const CandidateApplications: React.FC = () => {
                       Thư giới thiệu: &ldquo;{app.coverLetter}&rdquo;
                     </p>
                   )}
+
+                  {app.interviewTime && (
+                    <div className="mt-2 inline-flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900">
+                      <Calendar className="w-3.5 h-3.5 text-emerald-700" />
+                      <span className="font-semibold">
+                        Lịch phỏng vấn: {new Date(app.interviewTime).toLocaleString('vi-VN')}
+                      </span>
+                      {app.interviewLocation && (
+                        <span className="text-emerald-700">· {app.interviewLocation}</span>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-3 w-full md:w-auto justify-end">
@@ -144,6 +156,20 @@ export const CandidateApplications: React.FC = () => {
                 </p>
               )}
             </div>
+
+            {selectedApp.interviewTime && (
+              <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs space-y-1">
+                <span className="font-bold text-emerald-900 block">
+                  Lịch phỏng vấn đã hẹn:
+                </span>
+                <p className="text-emerald-800 font-semibold">
+                  {new Date(selectedApp.interviewTime).toLocaleString('vi-VN')}
+                </p>
+                {selectedApp.interviewLocation && (
+                  <p className="text-emerald-700">{selectedApp.interviewLocation}</p>
+                )}
+              </div>
+            )}
 
             {selectedApp.internalNotes && (
               <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-xs">

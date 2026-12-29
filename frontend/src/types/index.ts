@@ -39,6 +39,19 @@ export interface Company {
   status: 'pending' | 'approved' | 'rejected';
   verificationStatus?: 'unverified' | 'pending_verification' | 'verified' | 'rejected';
   taxId?: string;
+  avgRating?: number;
+  reviewCount?: number;
+}
+
+export interface CompanyReview {
+  id: string;
+  companyId: string;
+  reviewerName: string;
+  rating: number;
+  title: string;
+  pros: string;
+  cons?: string;
+  createdAt: string;
 }
 
 export type JobType = 'full_time' | 'part_time' | 'remote' | 'hybrid' | 'internship';
@@ -150,6 +163,8 @@ export interface Application {
   status: ApplicationStatus;
   coverLetter?: string;
   internalNotes?: string;
+  interviewTime?: string;
+  interviewLocation?: string;
   matchScore?: number;
   matchBreakdown?: MatchScoreBreakdown;
   createdAt: string;

@@ -1,6 +1,7 @@
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
@@ -8,8 +9,14 @@ from sqlalchemy.orm import selectinload
 from app.api.v1.endpoints.jobs import invalidate_jobs_cache
 from app.core.database import get_db
 from app.core.security import get_current_user_payload
-from app.models.entities import Company, CompanyMember
-from app.schemas.all_schemas import CompanyBase, CompanyResponse
+from app.models.entities import Company, CompanyMember, CompanyReview, User
+from app.schemas.all_schemas import (
+    CompanyBase,
+    CompanyDetailResponse,
+    CompanyResponse,
+    CompanyReviewCreate,
+    CompanyReviewResponse,
+)
 
 router = APIRouter()
 
@@ -77,14 +84,83 @@ async def get_my_company(
     raise HTTPException(status_code=404, detail="Không tìm thấy doanh nghiệp của bạn.")
 
 
-@router.get("/{company_id}", response_model=CompanyResponse)
+@router.get("/{company_id}", response_model=CompanyDetailResponse)
 async def get_company_detail(company_id: str, db: AsyncSession = Depends(get_db)):
-    """Retrieve details for a single company."""
+    """Retrieve details for a single company along with aggregated review rating."""
     result = await db.execute(select(Company).where(Company.id == company_id))
     company = result.scalars().first()
     if not company:
         raise HTTPException(status_code=404, detail="Không tìm thấy doanh nghiệp.")
-    return company
+
+    agg = (await db.execute(
+        select(func.avg(CompanyReview.rating), func.count(CompanyReview.id))
+        .where(CompanyReview.company_id == company_id)
+    )).first()
+    avg_rating = round(float(agg[0]), 1) if agg and agg[0] is not None else 0.0
+    review_count = int(agg[1] or 0) if agg else 0
+
+    return CompanyDetailResponse(
+        id=company.id,
+        name=company.name,
+        slug=company.slug,
+        logo_url=company.logo_url,
+        website=company.website,
+        industry=company.industry,
+        company_size=company.company_size,
+        address=company.address,
+        description=company.description,
+        status=company.status,
+        verification_status=company.verification_status,
+        tax_id=company.tax_id,
+        created_at=company.created_at,
+        avg_rating=avg_rating,
+        review_count=review_count,
+    )
+
+
+@router.get("/{company_id}/reviews", response_model=List[CompanyReviewResponse])
+async def list_company_reviews(company_id: str, db: AsyncSession = Depends(get_db)):
+    """List candidate/employee reviews for a company."""
+    res = await db.execute(
+        select(CompanyReview)
+        .where(CompanyReview.company_id == company_id)
+        .order_by(CompanyReview.created_at.desc())
+    )
+    return res.scalars().all()
+
+
+@router.post("/{company_id}/reviews", response_model=CompanyReviewResponse)
+async def create_company_review(
+    company_id: str,
+    data: CompanyReviewCreate,
+    db: AsyncSession = Depends(get_db),
+    auth_payload: Optional[dict] = Depends(get_current_user_payload),
+):
+    """Submit a company review (rating 1-5, pros/cons)."""
+    if not auth_payload or not auth_payload.get("sub"):
+        raise HTTPException(status_code=401, detail="Vui lòng đăng nhập để gửi đánh giá công ty.")
+
+    company = (await db.execute(select(Company).where(Company.id == company_id))).scalars().first()
+    if not company:
+        raise HTTPException(status_code=404, detail="Không tìm thấy doanh nghiệp.")
+
+    rating = max(1, min(5, int(data.rating)))
+    user_obj = (await db.execute(select(User).where(User.id == auth_payload["sub"]))).scalars().first()
+    reviewer_name = user_obj.full_name if user_obj else "Ứng viên HireSense"
+
+    review = CompanyReview(
+        company_id=company_id,
+        user_id=auth_payload["sub"],
+        reviewer_name=reviewer_name,
+        rating=rating,
+        title=data.title.strip()[:200],
+        pros=data.pros.strip(),
+        cons=(data.cons or "").strip() or None,
+    )
+    db.add(review)
+    await db.commit()
+    await db.refresh(review)
+    return review
 
 
 @router.put("/{company_id}", response_model=CompanyResponse)

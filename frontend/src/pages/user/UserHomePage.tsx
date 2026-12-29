@@ -19,6 +19,8 @@ import {
   Upload,
   Send,
   Clock,
+  Heart,
+  ExternalLink,
 } from 'lucide-react';
 
 const POPULAR_TAGS = [
@@ -82,6 +84,8 @@ export const UserHomePage: React.FC = () => {
   const [industryFilter, setIndustryFilter] = useState('all');
   const [companyFilter, setCompanyFilter] = useState<string | null>(null);
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
+  const [savedJobIds, setSavedJobIds] = useState<Set<string>>(new Set());
+  const [onlySaved, setOnlySaved] = useState(false);
 
   // 1-Click Apply Modal
   const [showApplyModal, setShowApplyModal] = useState(false);
@@ -94,6 +98,36 @@ export const UserHomePage: React.FC = () => {
   useEffect(() => {
     apiService.getCompanies().then(setCompanies).catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (isAuthenticated) {
+      apiService
+        .getSavedJobs()
+        .then((list) => setSavedJobIds(new Set(list.map((j) => j.id))))
+        .catch(() => {});
+    } else {
+      setSavedJobIds(new Set());
+      setOnlySaved(false);
+    }
+  }, [isAuthenticated]);
+
+  const handleToggleSaveJob = async (jobId: string) => {
+    if (!isAuthenticated) {
+      navigate('/login');
+      return;
+    }
+    try {
+      const res = await apiService.toggleSaveJob(jobId);
+      setSavedJobIds((prev) => {
+        const next = new Set(prev);
+        if (res.saved) next.add(jobId);
+        else next.delete(jobId);
+        return next;
+      });
+    } catch {
+      // ignore network error
+    }
+  };
 
   useEffect(() => {
     if (cvs.length > 0 && !selectedCvId) {
@@ -111,6 +145,7 @@ export const UserHomePage: React.FC = () => {
     const q = keyword.trim().toLowerCase();
     const activeCat = INDUSTRY_CATEGORIES.find((c) => c.id === industryFilter);
     return publishedJobs.filter((job) => {
+      if (onlySaved && !savedJobIds.has(job.id)) return false;
       if (companyFilter && job.companyId !== companyFilter) return false;
       if (typeFilter !== 'all' && job.jobType !== typeFilter) return false;
       if (activeCat?.pattern) {
@@ -129,7 +164,7 @@ export const UserHomePage: React.FC = () => {
         (job.requiredSkills || []).some((s) => s.toLowerCase().includes(q))
       );
     });
-  }, [publishedJobs, keyword, locationFilter, typeFilter, industryFilter, companyFilter]);
+  }, [publishedJobs, keyword, locationFilter, typeFilter, industryFilter, companyFilter, onlySaved, savedJobIds]);
 
   const selectedJob: Job | undefined = useMemo(() => {
     if (filteredJobs.length === 0) return undefined;
@@ -340,6 +375,15 @@ export const UserHomePage: React.FC = () => {
                       <div className="text-xs font-semibold text-emerald-700 mt-1.5">
                         {count} việc đang tuyển
                       </div>
+                      <span
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          navigate(`/user/companies/${comp.id}`);
+                        }}
+                        className="inline-flex items-center gap-1 text-[11px] font-medium text-signal-navy hover:underline mt-1"
+                      >
+                        Hồ sơ & Đánh giá <ExternalLink className="w-3 h-3" />
+                      </span>
                     </div>
                   </button>
                 );
@@ -379,6 +423,20 @@ export const UserHomePage: React.FC = () => {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {isAuthenticated && (
+                <button
+                  type="button"
+                  onClick={() => setOnlySaved((prev) => !prev)}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
+                    onlySaved
+                      ? 'bg-rose-600 text-white border-rose-600'
+                      : 'bg-white text-rose-600 border-rose-200 hover:border-rose-400'
+                  }`}
+                >
+                  <Heart className={`w-3.5 h-3.5 ${onlySaved ? 'fill-white' : ''}`} />
+                  Đã lưu ({savedJobIds.size})
+                </button>
+              )}
               {[
                 { val: 'all', label: 'Tất cả' },
                 { val: 'full_time', label: 'Toàn thời gian' },
@@ -481,9 +539,14 @@ export const UserHomePage: React.FC = () => {
                   <div className="pb-5 border-b border-slate-100 space-y-4">
                     <div className="flex items-start justify-between gap-4">
                       <div>
-                        <span className="text-xs font-semibold uppercase tracking-wider text-signal-slate">
-                          {selectedJob.companyName}
-                        </span>
+                        <button
+                          type="button"
+                          onClick={() => navigate(`/user/companies/${selectedJob.companyId}`)}
+                          className="text-xs font-semibold uppercase tracking-wider text-signal-slate hover:text-signal-navy hover:underline inline-flex items-center gap-1"
+                        >
+                          <span>{selectedJob.companyName}</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </button>
                         <h3 className="font-heading text-2xl font-bold text-signal-navy mt-1">
                           {selectedJob.title}
                         </h3>
@@ -524,6 +587,22 @@ export const UserHomePage: React.FC = () => {
                         icon={<Sparkles className="w-4 h-4 text-[#5942be]" />}
                       >
                         Kiểm tra độ hợp CV
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="md"
+                        onClick={() => handleToggleSaveJob(selectedJob.id)}
+                        icon={
+                          <Heart
+                            className={`w-4 h-4 ${
+                              savedJobIds.has(selectedJob.id)
+                                ? 'fill-rose-500 text-rose-500'
+                                : 'text-slate-500'
+                            }`}
+                          />
+                        }
+                      >
+                        {savedJobIds.has(selectedJob.id) ? 'Đã lưu' : 'Lưu tin'}
                       </Button>
                     </div>
                   </div>

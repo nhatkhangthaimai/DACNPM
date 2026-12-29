@@ -178,3 +178,49 @@ async def send_password_reset_email(to_email: str, full_name: str, reset_token: 
         return True
 
     return await asyncio.to_thread(_send_password_reset_sync, to_email, subject, plain_body, html_body)
+
+
+async def send_interview_invitation_email(
+    to_email: str,
+    full_name: str,
+    job_title: str,
+    company_name: str,
+    scheduled_at_text: str,
+    mode: str,
+    location_or_link: str,
+    note: str = "",
+) -> bool:
+    """Send interview schedule invitation email via HTTPS providers or SMTP."""
+    if not to_email:
+        return False
+
+    mode_label = "Phỏng vấn Trực tuyến (Online)" if mode == "online" else "Phỏng vấn Trực tiếp (Offline)"
+    subject = f"[HireSense AI] Thư mời phỏng vấn: {job_title} - {company_name}"
+    plain_body = (
+        f"Xin chào {full_name or to_email},\n\n"
+        f"{company_name} trân trọng mời bạn tham gia phỏng vấn vị trí {job_title}.\n"
+        f"- Thời gian: {scheduled_at_text}\n"
+        f"- Hình thức: {mode_label}\n"
+        f"- Địa điểm / Link họp: {location_or_link}\n"
+        + (f"- Ghi chú từ HR: {note}\n" if note else "")
+        + "\nChúc bạn có buổi phỏng vấn thành công!\nTrân trọng,\nHireSense AI"
+    )
+    html_body = f"""
+    <div style="font-family: Arial, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 16px; color: #0c1a2d;">
+      <h2 style="margin-top: 0; color: #0c1a2d;">Thư mời phỏng vấn — {company_name}</h2>
+      <p>Xin chào <strong>{full_name or to_email}</strong>,</p>
+      <p>Chúc mừng hồ sơ của bạn đã được chọn cho vị trí <strong>{job_title}</strong>. Chi tiết lịch phỏng vấn:</p>
+      <div style="background: #f8fafc; border: 1px solid #cbd5e1; padding: 14px 16px; border-radius: 12px; margin: 16px 0; line-height: 1.7;">
+        <div><strong>Thời gian:</strong> {scheduled_at_text}</div>
+        <div><strong>Hình thức:</strong> {mode_label}</div>
+        <div><strong>Địa điểm / Link:</strong> {location_or_link}</div>
+        {f'<div><strong>Ghi chú:</strong> {note}</div>' if note else ''}
+      </div>
+      <p style="font-size: 13px; color: #475569;">Bạn có thể xem lại lịch hẹn bất kỳ lúc nào trong mục <strong>Việc đã nộp</strong> trên HireSense AI.</p>
+    </div>
+    """
+
+    if await _send_via_https_providers(to_email, full_name, subject, plain_body, html_body, "", ""):
+        return True
+
+    return await asyncio.to_thread(_send_password_reset_sync, to_email, subject, plain_body, html_body)

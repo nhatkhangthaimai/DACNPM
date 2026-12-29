@@ -135,6 +135,31 @@ class CompanyResponse(CompanyBase):
     model_config = ConfigDict(from_attributes=True)
 
 
+class CompanyReviewCreate(BaseModel):
+    rating: int  # 1..5
+    title: str
+    pros: str
+    cons: Optional[str] = None
+
+
+class CompanyReviewResponse(BaseModel):
+    id: str
+    company_id: str
+    reviewer_name: str
+    rating: int
+    title: str
+    pros: str
+    cons: Optional[str] = None
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class CompanyDetailResponse(CompanyResponse):
+    avg_rating: float = 0.0
+    review_count: int = 0
+
+
 # ================= SKILL SCHEMAS =================
 class SkillItem(BaseModel):
     name: str
@@ -267,6 +292,13 @@ class ApplicationStatusUpdate(BaseModel):
     internal_notes: Optional[str] = None
 
 
+class InterviewScheduleRequest(BaseModel):
+    scheduled_at: datetime
+    mode: str = "online"  # online | offline
+    location_or_link: str
+    note: Optional[str] = None
+
+
 class MatchScoreBreakdown(BaseModel):
     overall_score: float  # 0 to 100
     hard_skills_score: float
@@ -291,6 +323,8 @@ class ApplicationResponse(BaseModel):
     status: str
     cover_letter: Optional[str] = None
     internal_notes: Optional[str] = None
+    interview_time: Optional[datetime] = None
+    interview_location: Optional[str] = None
     match_score: Optional[float] = None
     match_breakdown: Optional[MatchScoreBreakdown] = None
     created_at: datetime

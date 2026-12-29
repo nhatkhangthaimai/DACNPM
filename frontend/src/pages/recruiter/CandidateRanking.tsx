@@ -8,7 +8,7 @@ import { StatusBadge } from '../../components/ui/SkillBadge';
 import { Button } from '../../components/ui/Button';
 import { Modal } from '../../components/ui/Modal';
 import { SkillGapPanel } from '../../components/ui/SkillGapPanel';
-import { Sparkles, Users, FileText, ExternalLink, Mail, Phone, MapPin, Briefcase, GraduationCap, Award, Globe } from 'lucide-react';
+import { Sparkles, Users, FileText, ExternalLink, Mail, Phone, MapPin, Briefcase, GraduationCap, Award, Globe, Calendar } from 'lucide-react';
 
 export const CandidateRanking: React.FC = () => {
   const { user } = useAuth();
@@ -27,6 +27,37 @@ export const CandidateRanking: React.FC = () => {
   const [interviewGuideApp, setInterviewGuideApp] = useState<Application | null>(null);
   const [interviewGuide, setInterviewGuide] = useState<InterviewGuide | null>(null);
   const [isLoadingGuide, setIsLoadingGuide] = useState(false);
+
+  // Interview Schedule Modal state
+  const [scheduleModalApp, setScheduleModalApp] = useState<Application | null>(null);
+  const [interviewDateTime, setInterviewDateTime] = useState('');
+  const [interviewMode, setInterviewMode] = useState<'online' | 'offline'>('online');
+  const [interviewLocation, setInterviewLocation] = useState('');
+  const [interviewNote, setInterviewNote] = useState('');
+  const [isScheduling, setIsScheduling] = useState(false);
+
+  const handleSubmitSchedule = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!scheduleModalApp || !interviewDateTime || !interviewLocation.trim()) return;
+    setIsScheduling(true);
+    try {
+      const updated = await apiService.scheduleInterview(scheduleModalApp.id, {
+        scheduledAt: new Date(interviewDateTime).toISOString(),
+        mode: interviewMode,
+        locationOrLink: interviewLocation.trim(),
+        note: interviewNote.trim(),
+      });
+      setApplications((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
+      setScheduleModalApp(null);
+      setInterviewDateTime('');
+      setInterviewLocation('');
+      setInterviewNote('');
+    } catch {
+      alert('Không thể đặt lịch phỏng vấn lúc này. Vui lòng thử lại.');
+    } finally {
+      setIsScheduling(false);
+    }
+  };
 
   const handleOpenInterviewGuide = async (app: Application) => {
     setInterviewGuideApp(app);
@@ -213,6 +244,18 @@ export const CandidateRanking: React.FC = () => {
                 onClick={() => handleOpenInterviewGuide(app)}
               >
                 Câu hỏi phỏng vấn AI
+              </Button>
+
+              <Button
+                variant="outline"
+                size="sm"
+                icon={<Calendar className="w-3.5 h-3.5 text-signal-navy" />}
+                onClick={() => {
+                  setScheduleModalApp(app);
+                  setInterviewNote(app.internalNotes || '');
+                }}
+              >
+                {app.interviewTime ? 'Đổi lịch PV' : 'Đặt lịch PV'}
               </Button>
 
               <select
@@ -565,6 +608,96 @@ export const CandidateRanking: React.FC = () => {
             Không thể tạo gợi ý phỏng vấn lúc này.
           </div>
         )}
+      </Modal>
+
+      {/* Interview Scheduling Modal */}
+      <Modal
+        isOpen={!!scheduleModalApp}
+        onClose={() => !isScheduling && setScheduleModalApp(null)}
+        title={`Đặt lịch phỏng vấn: ${scheduleModalApp?.candidateName || ''}`}
+        subtitle={`Vị trí: ${scheduleModalApp?.jobTitle || ''}`}
+        maxWidth="md"
+      >
+        <form onSubmit={handleSubmitSchedule} className="space-y-4">
+          <div>
+            <label className="block text-xs font-semibold uppercase text-signal-slate mb-1.5">
+              Ngày & Giờ phỏng vấn
+            </label>
+            <input
+              type="datetime-local"
+              required
+              value={interviewDateTime}
+              onChange={(e) => setInterviewDateTime(e.target.value)}
+              className="w-full px-3.5 py-2.5 text-sm bg-signal-offwhite border border-slate-200 rounded-xl focus:outline-none focus:border-signal-navy"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold uppercase text-signal-slate mb-1.5">
+              Hình thức phỏng vấn
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setInterviewMode('online')}
+                className={`py-2 rounded-xl text-xs font-semibold border ${
+                  interviewMode === 'online'
+                    ? 'bg-signal-navy text-white border-signal-navy'
+                    : 'bg-white text-signal-slate border-slate-200'
+                }`}
+              >
+                Trực tuyến (Online)
+              </button>
+              <button
+                type="button"
+                onClick={() => setInterviewMode('offline')}
+                className={`py-2 rounded-xl text-xs font-semibold border ${
+                  interviewMode === 'offline'
+                    ? 'bg-signal-navy text-white border-signal-navy'
+                    : 'bg-white text-signal-slate border-slate-200'
+                }`}
+              >
+                Trực tiếp (Offline)
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold uppercase text-signal-slate mb-1.5">
+              {interviewMode === 'online' ? 'Link phòng họp (Google Meet / Zoom)' : 'Địa chỉ phỏng vấn'}
+            </label>
+            <input
+              type="text"
+              required
+              value={interviewLocation}
+              onChange={(e) => setInterviewLocation(e.target.value)}
+              placeholder={interviewMode === 'online' ? 'https://meet.google.com/...' : 'Tầng 5, Tòa nhà...'}
+              className="w-full px-3.5 py-2.5 text-sm bg-signal-offwhite border border-slate-200 rounded-xl focus:outline-none focus:border-signal-navy"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold uppercase text-signal-slate mb-1.5">
+              Lời nhắn cho ứng viên (không bắt buộc)
+            </label>
+            <textarea
+              rows={2}
+              value={interviewNote}
+              onChange={(e) => setInterviewNote(e.target.value)}
+              placeholder="Vui lòng chuẩn bị laptop hoặc portfolio sản phẩm..."
+              className="w-full px-3.5 py-2.5 text-sm bg-signal-offwhite border border-slate-200 rounded-xl focus:outline-none focus:border-signal-navy"
+            />
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="outline" onClick={() => setScheduleModalApp(null)}>
+              Hủy
+            </Button>
+            <Button type="submit" variant="lime" isLoading={isScheduling}>
+              Xác nhận & Gửi thư mời
+            </Button>
+          </div>
+        </form>
       </Modal>
     </div>
   );

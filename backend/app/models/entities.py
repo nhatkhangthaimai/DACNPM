@@ -371,3 +371,26 @@ class Notification(Base):
 
     user = relationship("User")
 
+
+class SavedJob(Base):
+    __tablename__ = "saved_jobs"
+
+    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    user_id = Column(String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    job_id = Column(String(36), ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False, index=True)
+    created_at = Column(DateTime(timezone=True), default=utc_now)
+
+
+class CompanyReview(Base):
+    __tablename__ = "company_reviews"
+
+    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    company_id = Column(String(36), ForeignKey("companies.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    reviewer_name = Column(String(120), nullable=False)
+    rating = Column(Integer, nullable=False)  # 1..5
+    title = Column(String(200), nullable=False)
+    pros = Column(Text, nullable=False)
+    cons = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utc_now)
+

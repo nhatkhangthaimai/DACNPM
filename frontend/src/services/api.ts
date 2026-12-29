@@ -346,6 +346,8 @@ export function mapServerApplication(raw: any): Application {
     status: raw.status || 'submitted',
     coverLetter: raw.cover_letter ?? raw.coverLetter,
     internalNotes: raw.internal_notes ?? raw.internalNotes,
+    interviewTime: raw.interview_time ?? raw.interviewTime,
+    interviewLocation: raw.interview_location ?? raw.interviewLocation,
     matchScore: raw.match_score !== undefined ? raw.match_score : raw.matchScore,
     matchBreakdown: breakdownRaw ? mapMatchBreakdown(breakdownRaw) : undefined,
     createdAt: raw.created_at || raw.createdAt || new Date().toISOString(),
@@ -1192,6 +1194,76 @@ export const apiService = {
       requiredSkills: Array.isArray(d.required_skills) ? d.required_skills : [],
       preferredSkills: Array.isArray(d.preferred_skills) ? d.preferred_skills : [],
       extractionMethod: d.extraction_method || 'heuristic_html',
+    };
+  },
+
+  async getSavedJobs(): Promise<Job[]> {
+    try {
+      const res = await apiClient.get('/jobs/saved');
+      return Array.isArray(res.data) ? res.data.map(mapServerJob) : [];
+    } catch {
+      return [];
+    }
+  },
+
+  async toggleSaveJob(jobId: string): Promise<{ saved: boolean; message: string }> {
+    const res = await apiClient.post(`/jobs/${jobId}/save`);
+    return res.data;
+  },
+
+  async scheduleInterview(
+    appId: string,
+    payload: { scheduledAt: string; mode: 'online' | 'offline'; locationOrLink: string; note?: string }
+  ): Promise<Application> {
+    const res = await apiClient.post(`/applications/${appId}/schedule-interview`, {
+      scheduled_at: payload.scheduledAt,
+      mode: payload.mode,
+      location_or_link: payload.locationOrLink,
+      note: payload.note || null,
+    });
+    return mapServerApplication(res.data);
+  },
+
+  async getCompanyDetail(companyId: string): Promise<Company & { avgRating: number; reviewCount: number }> {
+    const res = await apiClient.get(`/companies/${companyId}`);
+    return {
+      ...mapServerCompany(res.data),
+      avgRating: res.data.avg_rating ?? 0,
+      reviewCount: res.data.review_count ?? 0,
+    };
+  },
+
+  async getCompanyReviews(companyId: string): Promise<import('../types').CompanyReview[]> {
+    const res = await apiClient.get(`/companies/${companyId}/reviews`);
+    return Array.isArray(res.data)
+      ? res.data.map((r: any) => ({
+          id: r.id,
+          companyId: r.company_id,
+          reviewerName: r.reviewer_name,
+          rating: r.rating,
+          title: r.title,
+          pros: r.pros,
+          cons: r.cons,
+          createdAt: r.created_at,
+        }))
+      : [];
+  },
+
+  async createCompanyReview(
+    companyId: string,
+    payload: { rating: number; title: string; pros: string; cons?: string }
+  ): Promise<import('../types').CompanyReview> {
+    const res = await apiClient.post(`/companies/${companyId}/reviews`, payload);
+    const r = res.data;
+    return {
+      id: r.id,
+      companyId: r.company_id,
+      reviewerName: r.reviewer_name,
+      rating: r.rating,
+      title: r.title,
+      pros: r.pros,
+      cons: r.cons,
+      createdAt: r.created_at,
     };
   },
 

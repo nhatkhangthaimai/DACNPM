@@ -13,14 +13,16 @@ from app.api.v1.endpoints.jobs import extract_job_skills
 from app.api.v1.endpoints.notifications import create_in_app_notification
 from app.core.audit import log_audit_event
 from app.core.database import get_db
+from app.core.email import send_interview_invitation_email
 from app.core.security import get_current_user_payload
-from app.models.entities import Application, ApplicationStatus, CV, CompanyMember, Job, JobSkill, MatchResult
+from app.models.entities import Application, ApplicationStatus, CV, CompanyMember, Job, JobSkill, MatchResult, User
 from app.schemas.all_schemas import (
     ApplicationCreate,
     ApplicationResponse,
     ApplicationStatusUpdate,
     GenericMessageResponse,
     InterviewGuideResponse,
+    InterviewScheduleRequest,
     MatchScoreBreakdown,
 )
 
@@ -58,6 +60,8 @@ def _build_application_response(a: Application) -> ApplicationResponse:
         status=a.status,
         cover_letter=a.cover_letter,
         internal_notes=a.internal_notes,
+        interview_time=a.interview_time,
+        interview_location=a.interview_location,
         match_score=mr.overall_score if mr else None,
         match_breakdown=breakdown,
         created_at=a.created_at,
@@ -80,7 +84,7 @@ async def get_applications(
     if auth_payload:
         role = auth_payload.get("role")
         user_id = auth_payload.get("sub")
-        if role == "candidate":
+        if role in ("candidate", "user"):
             query = query.where(Application.candidate_id == user_id)
         elif role == "recruiter":
             mem_res = await db.execute(
@@ -291,7 +295,7 @@ async def update_application_status(
     if auth_payload:
         role = auth_payload.get("role")
         user_id = auth_payload.get("sub")
-        if role == "candidate":
+        if role in ("candidate", "user"):
             if app_record.candidate_id != user_id or data.status != ApplicationStatus.WITHDRAWN:
                 raise HTTPException(status_code=403, detail="Ứng viên chỉ có quyền rút đơn ứng tuyển của chính mình.")
 
@@ -436,3 +440,84 @@ async def generate_application_interview_guide(
     guide = await generate_interview_guide_with_ai(cv_parsed, job_data, breakdown)
     _INTERVIEW_GUIDE_CACHE[cache_key] = guide
     return InterviewGuideResponse(application_id=app_record.id, **guide)
+
+
+@router.post("/{app_id}/schedule-interview", response_model=ApplicationResponse)
+async def schedule_interview(
+    app_id: str,
+    data: InterviewScheduleRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    auth_payload: Optional[dict] = Depends(get_current_user_payload),
+):
+    """Recruiter schedules an interview for a candidate, updates status, notifies in-app & sends email."""
+    if auth_payload and auth_payload.get("role") not in ("recruiter", "admin"):
+        raise HTTPException(status_code=403, detail="Chỉ Nhà tuyển dụng mới có quyền đặt lịch phỏng vấn.")
+
+    res = await db.execute(
+        select(Application)
+        .options(
+            selectinload(Application.job).selectinload(Job.company),
+            selectinload(Application.cv),
+            selectinload(Application.match_result),
+        )
+        .where(Application.id == app_id)
+    )
+    app_record = res.scalars().first()
+    if not app_record:
+        raise HTTPException(status_code=404, detail="Không tìm thấy đơn ứng tuyển.")
+
+    mode_prefix = "Online" if data.mode == "online" else "Offline"
+    location_text = f"{mode_prefix}: {data.location_or_link.strip()}"[:250]
+    app_record.interview_time = data.scheduled_at
+    app_record.interview_location = location_text
+    app_record.status = ApplicationStatus.SHORTLISTED
+    if data.note:
+        app_record.internal_notes = data.note.strip()
+
+    formatted_time = data.scheduled_at.strftime("%H:%M ngày %d/%m/%Y")
+    job_title = app_record.job.title if app_record.job else "Vị trí ứng tuyển"
+    company_name = app_record.job.company.name if app_record.job and app_record.job.company else "Doanh nghiệp"
+
+    await create_in_app_notification(
+        db,
+        user_id=app_record.candidate_id,
+        title=f"Thư mời phỏng vấn: {job_title}",
+        message=f"{company_name} hẹn phỏng vấn lúc {formatted_time} ({location_text}).",
+        type="interview",
+        link="/user/applications",
+    )
+
+    await log_audit_event(
+        db,
+        action="application.interview_scheduled",
+        user_id=auth_payload.get("sub") if auth_payload else None,
+        target_type="application",
+        target_id=app_record.id,
+        details={"scheduled_at": formatted_time, "mode": data.mode},
+        request=request,
+    )
+    await db.commit()
+    await db.refresh(app_record)
+
+    # Best-effort email invitation to candidate
+    cand_user = (await db.execute(select(User).where(User.id == app_record.candidate_id))).scalars().first()
+    parsed = (app_record.cv.parsed_data or {}) if app_record.cv and isinstance(app_record.cv.parsed_data, dict) else {}
+    target_email = (cand_user.email if cand_user else None) or parsed.get("email") or ""
+    target_name = (cand_user.full_name if cand_user else None) or parsed.get("full_name") or "Ứng viên"
+    if target_email:
+        try:
+            await send_interview_invitation_email(
+                to_email=target_email,
+                full_name=target_name,
+                job_title=job_title,
+                company_name=company_name,
+                scheduled_at_text=formatted_time,
+                mode=data.mode,
+                location_or_link=data.location_or_link.strip(),
+                note=(data.note or "").strip(),
+            )
+        except Exception:
+            pass
+
+    return _build_application_response(app_record)
