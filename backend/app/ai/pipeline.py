@@ -347,6 +347,28 @@ def normalize_skill(skill: str) -> str:
     return SYNONYM_MAP.get(cleaned, cleaned)
 
 
+def compute_dense_cosine_similarity(vec1: Optional[List[float]], vec2: Optional[List[float]]) -> Optional[float]:
+    """Compute cosine similarity between two dense embedding vectors (e.g. 768-dim Gemini/pgvector)."""
+    if not vec1 or not vec2 or len(vec1) != len(vec2):
+        return None
+    a = np.asarray(vec1, dtype=np.float32)
+    b = np.asarray(vec2, dtype=np.float32)
+    denom = float(np.linalg.norm(a) * np.linalg.norm(b))
+    if denom <= 1e-12:
+        return 0.0
+    sim = float(np.dot(a, b) / denom)
+    return max(0.0, min(1.0, sim))
+
+
+def mask_pii_for_llm(text: str) -> str:
+    """Mask personal identifiers (emails, phone numbers) before sending text to external LLMs."""
+    if not text:
+        return text
+    masked = re.sub(r"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+", "[EMAIL_MASKED]", text)
+    masked = re.sub(r"(?:\+84|0)(?:[\s\.-]?\d){8,10}", "[PHONE_MASKED]", masked)
+    return masked
+
+
 def compute_cosine_similarity(text1: str, text2: str) -> float:
     """Compute cosine similarity between two text strings using bag-of-words / TF-IDF."""
     def get_tokens(text: str) -> List[str]:
@@ -797,10 +819,10 @@ def extract_text_from_pdf(file_bytes: bytes) -> str:
 
 
 # ================= EMBEDDING GENERATION =================
-def generate_embedding(text: str, fast: bool = False) -> Optional[List[float]]:
+def generate_embedding(text: str, fast: bool = False, task_type: str = "retrieval_document") -> Optional[List[float]]:
     """
     Generate dense embedding vector (dimension 768) from valid text.
-    Uses Gemini text-embedding-004 when available and not fast-mode, or a deterministic normalized vector.
+    Uses Gemini embedding model when available and not fast-mode, or a deterministic normalized vector.
     """
     if not text or not text.strip():
         return None
@@ -813,7 +835,7 @@ def generate_embedding(text: str, fast: bool = False) -> Optional[List[float]]:
             embed_kwargs: Dict[str, Any] = {
                 "model": settings.EMBEDDING_MODEL,
                 "content": cleaned_text,
-                "task_type": "retrieval_document",
+                "task_type": task_type,
                 "request_options": {"timeout": 8.0},
             }
             if "gemini-embedding" in settings.EMBEDDING_MODEL:
@@ -1131,23 +1153,28 @@ async def gemini_extract_structured_cv(raw_text: str) -> Dict[str, Any]:
 def calculate_hybrid_match(cv_data: Dict[str, Any], job_data: Dict[str, Any]) -> Dict[str, Any]:
     """
     Hybrid Job Matching algorithm:
-    - Weighted Hard Skills Matching (50%): Uses canonical normalization and synonym mapping
-    - Semantic Similarity (30%): Computes domain cosine similarity across texts
-    - Experience Alignment (20%): Evaluates experience and preferred skill match
+    - Weighted Hard Skills Matching (50%): Uses canonical normalization, synonym mapping & JobSkill.weight
+    - Semantic Similarity (30%): Uses dense pgvector/Gemini embedding cosine similarity (with lexical fallback)
+    - Experience Alignment (20%): Evaluates experience level/years and preferred skill match
     Outputs transparent score (0 - 100), components, matched & missing skills, and recommendations.
-    NO hardcoded 42%, 82%, 85% baselines!
     """
     raw_cv_skills = cv_data.get("hard_skills") or []
     norm_cv_skills: Set[str] = {normalize_skill(s) for s in raw_cv_skills if s}
 
     req_skills = job_data.get("required_skills") or []
     pref_skills = job_data.get("preferred_skills") or []
+    skill_weights: Dict[str, float] = job_data.get("skill_weights") or {}
 
     matched_req = []
     missing_req = []
+    matched_weight = 0.0
+    total_req_weight = 0.0
     for r in req_skills:
+        w = float(skill_weights.get(normalize_skill(r), 1.0))
+        total_req_weight += w
         if normalize_skill(r) in norm_cv_skills:
             matched_req.append(r)
+            matched_weight += w
         else:
             missing_req.append(r)
 
@@ -1159,43 +1186,46 @@ def calculate_hybrid_match(cv_data: Dict[str, Any], job_data: Dict[str, Any]) ->
         else:
             missing_pref.append(p)
 
-    # 1. Hard Skills Score (0 - 100, weight: 50%)
-    if req_skills:
-        hard_ratio = len(matched_req) / len(req_skills)
+    # 1. Weighted Hard Skills Score (0 - 100, weight: 50%)
+    if req_skills and total_req_weight > 0:
+        hard_ratio = matched_weight / total_req_weight
         hard_score = round(hard_ratio * 100.0, 1)
     else:
         hard_score = 100.0 if norm_cv_skills else 0.0
 
     # 2. Semantic Similarity Score (0 - 100, weight: 30%)
-    cv_exp_texts = []
-    for exp in cv_data.get("experience") or []:
-        if isinstance(exp, dict):
-            cv_exp_texts.append(exp.get("description") or exp.get("job_title") or "")
-        elif isinstance(exp, str):
-            cv_exp_texts.append(exp)
+    cv_emb = cv_data.get("embedding")
+    job_emb = job_data.get("embedding")
+    dense_cos = compute_dense_cosine_similarity(cv_emb, job_emb)
 
-    cv_text = (
-        (cv_data.get("summary") or "") + " " +
-        " ".join(raw_cv_skills) + " " +
-        " ".join(cv_exp_texts)
-    ).strip()
-
-    job_text = (
-        (job_data.get("title") or "") + " " +
-        (job_data.get("description") or "") + " " +
-        (job_data.get("requirements") or "") + " " +
-        " ".join(req_skills + pref_skills)
-    ).strip()
-
-    cos_sim = compute_cosine_similarity(cv_text, job_text)
-
-    # Realistic semantic score based on text similarity
-    if hard_score > 0:
-        domain_baseline = 40.0
-        semantic_score = round(min(100.0, domain_baseline + (cos_sim * 45.0) + (hard_score * 0.2)), 1)
+    if dense_cos is not None:
+        # Calibrated Gemini dense embedding cosine mapping (typical domain pair range ~0.35 - 0.85)
+        scoring_engine = "dense_gemini_pgvector"
+        semantic_score = round(min(100.0, max(0.0, ((dense_cos - 0.30) / 0.55) * 100.0)), 1)
     else:
-        # Zero required skills matched
-        semantic_score = round(min(25.0, cos_sim * 40.0), 1)
+        scoring_engine = "lexical_tfidf_fallback"
+        cv_exp_texts = []
+        for exp in cv_data.get("experience") or []:
+            if isinstance(exp, dict):
+                cv_exp_texts.append(exp.get("description") or exp.get("job_title") or "")
+            elif isinstance(exp, str):
+                cv_exp_texts.append(exp)
+
+        cv_text = (
+            (cv_data.get("summary") or "") + " " +
+            " ".join(raw_cv_skills) + " " +
+            " ".join(cv_exp_texts)
+        ).strip()
+
+        job_text = (
+            (job_data.get("title") or "") + " " +
+            (job_data.get("description") or "") + " " +
+            (job_data.get("requirements") or "") + " " +
+            " ".join(req_skills + pref_skills)
+        ).strip()
+
+        cos_sim = compute_cosine_similarity(cv_text, job_text)
+        semantic_score = round(min(100.0, cos_sim * 135.0), 1)
 
     # 3. Experience Score (0 - 100, weight: 20%)
     cv_experience = cv_data.get("experience") or []
@@ -1210,9 +1240,12 @@ def calculate_hybrid_match(cv_data: Dict[str, Any], job_data: Dict[str, Any]) ->
     except (ValueError, TypeError):
         cv_years = 0.0
 
-    min_req_years = job_data.get("min_experience_years") or 0.0
+    exp_level_map = {"entry": 0.0, "junior": 1.0, "mid": 2.0, "senior": 4.0, "lead": 6.0}
+    min_req_years = job_data.get("min_experience_years")
+    if min_req_years is None and job_data.get("experience_level"):
+        min_req_years = exp_level_map.get(str(job_data.get("experience_level")).lower(), 0.0)
     try:
-        min_req_years = float(min_req_years)
+        min_req_years = float(min_req_years or 0.0)
     except (ValueError, TypeError):
         min_req_years = 0.0
 
@@ -1234,23 +1267,29 @@ def calculate_hybrid_match(cv_data: Dict[str, Any], job_data: Dict[str, Any]) ->
     # Hybrid overall weighted score (0 - 100)
     overall_score = round(min(100.0, max(0.0, (hard_score * 0.5) + (semantic_score * 0.3) + (experience_score * 0.2))), 1)
 
-    # Human-readable explanation
+    engine_label = "Vector Ngữ nghĩa Gemini/pgvector" if scoring_engine == "dense_gemini_pgvector" else "Phân tích Từ khóa & Ngữ cảnh"
+    contrib_hard = round(hard_score * 0.5, 1)
+    contrib_sem = round(semantic_score * 0.3, 1)
+    contrib_exp = round(experience_score * 0.2, 1)
+
+    # Human-readable XAI explanation
     if overall_score >= 80:
         explanation = (
-            f"Hồ sơ ứng viên có độ tương thích xuất sắc ({overall_score}%). "
-            f"Đáp ứng {len(matched_req)}/{len(req_skills)} kỹ năng bắt buộc "
-            f"và có độ tương đồng ngữ nghĩa cao với yêu cầu tuyển dụng."
+            f"[{engine_label}] Hồ sơ ứng viên có độ tương thích xuất sắc ({overall_score}% = "
+            f"Kỹ năng +{contrib_hard} + Ngữ nghĩa +{contrib_sem} + Kinh nghiệm +{contrib_exp}). "
+            f"Đáp ứng {len(matched_req)}/{len(req_skills)} kỹ năng bắt buộc."
         )
     elif overall_score >= 45:
         explanation = (
-            f"Hồ sơ ứng viên phù hợp một phần ({overall_score}%). "
-            f"Đáp ứng {len(matched_req)}/{len(req_skills)} kỹ năng cốt lõi. "
-            f"Cần đánh giá thêm về các kỹ năng chuyên biệt."
+            f"[{engine_label}] Hồ sơ ứng viên phù hợp một phần ({overall_score}% = "
+            f"Kỹ năng +{contrib_hard} + Ngữ nghĩa +{contrib_sem} + Kinh nghiệm +{contrib_exp}). "
+            f"Đáp ứng {len(matched_req)}/{len(req_skills)} kỹ năng cốt lõi."
         )
     else:
         explanation = (
-            f"Hồ sơ ứng viên có độ tương thích thấp ({overall_score}%). "
-            f"Thiếu {len(missing_req)} kỹ năng cốt lõi cần thiết cho vị trí này."
+            f"[{engine_label}] Hồ sơ ứng viên có độ tương thích thấp ({overall_score}% = "
+            f"Kỹ năng +{contrib_hard} + Ngữ nghĩa +{contrib_sem} + Kinh nghiệm +{contrib_exp}). "
+            f"Thiếu {len(missing_req)} kỹ năng cốt lõi cần thiết."
         )
 
     if missing_req:

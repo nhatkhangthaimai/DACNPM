@@ -9,7 +9,7 @@ import asyncio
 import json
 from typing import Any, Dict, List, Optional
 
-from app.ai.pipeline import genai, normalize_skill
+from app.ai.pipeline import genai, mask_pii_for_llm, normalize_skill
 from app.core.config import settings
 
 
@@ -126,13 +126,13 @@ async def review_cv_with_ai(
             if job_data
             else ""
         )
+        safe_summary = mask_pii_for_llm(summary[:600])
         prompt = f"""
         Bạn là Chuyên gia Tư vấn CV chuẩn ATS (như LinkedIn Career Coach & TopCV AI Review).
-        Hãy phân tích hồ sơ CV sau bằng tiếng Việt và trả về JSON:
+        Hãy phân tích hồ sơ CV sau bằng tiếng Việt (thông tin định danh cá nhân đã được che) và trả về JSON:
 
         CV ỨNG VIÊN:
-        - Họ tên: {full_name}
-        - Tóm tắt hiện tại: {summary}
+        - Tóm tắt hiện tại: {safe_summary}
         - Kỹ năng chuyên môn: {', '.join(hard_skills)}
         - Kỹ năng mềm: {', '.join(soft_skills)}
         - Số mục kinh nghiệm: {len(experience)} | Học vấn: {len(education)}

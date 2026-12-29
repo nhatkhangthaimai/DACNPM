@@ -219,6 +219,19 @@ async def get_jobs(
     result = await db.execute(query)
     jobs = result.scalars().all()
 
+    # Self-heal if unfiltered published job list is nearly empty (e.g. cold boot before background crawl finishes)
+    is_unfiltered = not any([search, location and location != "all", job_type and job_type != "all", experience_level and experience_level != "all", company_id, industry and industry != "all", min_salary, max_salary])
+    if is_unfiltered and skip == 0 and len(jobs) < 5:
+        try:
+            from app.ai.real_job_crawler import crawl_and_import_real_jobs
+            stats = await crawl_and_import_real_jobs(db)
+            if stats.get("imported", 0) > 0:
+                invalidate_jobs_cache()
+                result = await db.execute(query)
+                jobs = result.scalars().all()
+        except Exception as crawl_err:
+            print(f"[Jobs Auto-Heal Notice]: {crawl_err}")
+
     response = [_build_job_response(j) for j in jobs]
 
     if now - _JOBS_CACHE_TIMESTAMP >= _JOBS_CACHE_TTL:
@@ -256,8 +269,13 @@ async def semantic_search_jobs(
     limit: int = Query(15, ge=1, le=50),
     db: AsyncSession = Depends(get_db),
 ):
-    """Natural-language vector semantic job search using embedding cosine similarity + keyword boost."""
-    query_vec = generate_embedding(q, fast=True)
+    """Natural-language vector semantic job search using Gemini retrieval_query embedding + keyword boost."""
+    import asyncio
+    from app.ai.pipeline import compute_dense_cosine_similarity
+
+    query_vec = await asyncio.to_thread(generate_embedding, q, False, "retrieval_query")
+    if not query_vec:
+        query_vec = generate_embedding(q, fast=True)
     res = await db.execute(
         select(Job)
         .options(selectinload(Job.company), selectinload(Job.job_skills).selectinload(JobSkill.skill))
@@ -269,17 +287,11 @@ async def semantic_search_jobs(
     scored = []
     for j in jobs:
         job_vec = list(j.embedding) if j.embedding is not None else generate_embedding(f"{j.title} {j.description}", fast=True)
-        vec_sim = 0.0
-        if query_vec and job_vec and len(query_vec) == len(job_vec):
-            dot = sum(float(a) * float(b) for a, b in zip(query_vec, job_vec))
-            mag_q = sum(float(a) * float(a) for a in query_vec) ** 0.5
-            mag_j = sum(float(b) * float(b) for b in job_vec) ** 0.5
-            if mag_q > 0 and mag_j > 0:
-                vec_sim = dot / (mag_q * mag_j)
+        vec_sim = compute_dense_cosine_similarity(query_vec, job_vec) or 0.0
         text_sim = compute_cosine_similarity(q, f"{j.title} {j.description}")
         hay = f"{j.title} {j.description} {j.location}".lower()
         overlap = sum(1 for tok in q_tokens if tok in hay)
-        score = vec_sim * 0.5 + text_sim * 0.25 + min(0.25, overlap * 0.1)
+        score = vec_sim * 0.55 + text_sim * 0.25 + min(0.20, overlap * 0.1)
         scored.append((score, j))
 
     scored.sort(key=lambda pair: pair[0], reverse=True)

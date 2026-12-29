@@ -74,9 +74,11 @@ async def calculate_match(data: MatchRequest, db: AsyncSession = Depends(get_db)
     # Prefer structured JobSkill DB relations; fallback to multi-industry skill extractor
     req_skills = []
     pref_skills = []
+    skill_weights = {}
     if job.job_skills:
         for js in job.job_skills:
             if js.skill:
+                skill_weights[js.skill.normalized_name] = float(js.weight or 1.0)
                 if js.is_required:
                     req_skills.append(js.skill.name)
                 else:
@@ -85,15 +87,22 @@ async def calculate_match(data: MatchRequest, db: AsyncSession = Depends(get_db)
     if not req_skills and not pref_skills:
         req_skills, pref_skills = extract_job_skills(job.title, job.requirements, job.description)
 
+    cv_payload = dict(cv_data)
+    if cv.embedding is not None:
+        cv_payload["embedding"] = list(cv.embedding)
+
     job_data = {
         "title": job.title,
         "description": job.description,
         "requirements": job.requirements,
+        "experience_level": job.experience_level,
         "required_skills": req_skills,
-        "preferred_skills": pref_skills
+        "preferred_skills": pref_skills,
+        "skill_weights": skill_weights,
+        "embedding": list(job.embedding) if job.embedding is not None else None,
     }
 
-    result = calculate_hybrid_match(cv_data, job_data)
+    result = calculate_hybrid_match(cv_payload, job_data)
 
     existing_match_res = await db.execute(
         select(MatchResult).where(MatchResult.job_id == job.id, MatchResult.cv_id == cv.id)
