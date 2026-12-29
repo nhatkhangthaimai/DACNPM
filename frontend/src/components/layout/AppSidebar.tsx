@@ -16,7 +16,6 @@ import {
   CheckSquare,
   BarChart3,
   LogOut,
-  ExternalLink,
   Home,
   Link2
 } from 'lucide-react';
@@ -184,15 +183,6 @@ export const AppSidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) =>
               );
             })}
 
-            <div className="pt-4 mt-4 border-t border-signal-navy-border px-3">
-              <NavLink
-                to="/"
-                className="flex items-center justify-between text-xs text-slate-400 hover:text-signal-lime transition-colors py-2"
-              >
-                <span>Xem trang chủ khách (Landing)</span>
-                <ExternalLink className="w-3.5 h-3.5" />
-              </NavLink>
-            </div>
           </nav>
         </div>
 

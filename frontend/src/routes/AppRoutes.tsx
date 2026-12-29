@@ -3,10 +3,18 @@ import { Routes, Route, Navigate } from 'react-router-dom';
 import { DashboardLayout } from '../components/layout/DashboardLayout';
 import { UserPortalLayout } from '../components/layout/UserPortalLayout';
 import { LoadingFallback } from '../components/ui/LoadingFallback';
+import { useAuth } from '../context/AuthContext';
 
 // Public pages - Lazy Loaded for Bundle Size Optimization
-const LandingPage = lazy(() => import('../pages/public/LandingPage').then(m => ({ default: m.LandingPage })));
 const LoginPage = lazy(() => import('../pages/auth/LoginPage').then(m => ({ default: m.LoginPage })));
+
+function HomeRedirect() {
+  const { isAuthenticated, role } = useAuth();
+  if (!isAuthenticated) return <Navigate to="/login" replace />;
+  if (role === 'admin') return <Navigate to="/admin/dashboard" replace />;
+  if (role === 'recruiter') return <Navigate to="/recruiter/dashboard" replace />;
+  return <Navigate to="/user/home" replace />;
+}
 const RegisterRecruiterPage = lazy(() => import('../pages/auth/RegisterRecruiterPage').then(m => ({ default: m.RegisterRecruiterPage })));
 const RegisterUserPage = lazy(() => import('../pages/auth/RegisterUserPage').then(m => ({ default: m.RegisterUserPage })));
 const ResetPasswordPage = lazy(() => import('../pages/auth/ResetPasswordPage').then(m => ({ default: m.ResetPasswordPage })));
@@ -44,7 +52,7 @@ export const AppRoutes: React.FC = () => {
     <Suspense fallback={<LoadingFallback />}>
       <Routes>
         {/* Public Routes */}
-        <Route path="/" element={<LandingPage />} />
+        <Route path="/" element={<HomeRedirect />} />
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register/user" element={<RegisterUserPage />} />
         <Route path="/register/candidate" element={<Navigate to="/register/user" replace />} />
