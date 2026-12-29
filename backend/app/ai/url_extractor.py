@@ -166,12 +166,35 @@ def _extract_json_ld_job(blocks: List[str]) -> Dict[str, Any]:
                 loc_text = ""
                 if isinstance(addr, dict):
                     loc_text = addr.get("addressLocality") or addr.get("addressRegion") or ""
+                raw_desc = str(item.get("description") or "")
+                clean_desc = re.sub(r"<(br|p|li|div)[^>]*>", "\n", raw_desc, flags=re.IGNORECASE)
+                clean_desc = re.sub(r"<[^>]+>", " ", clean_desc)
+                clean_desc = re.sub(r"\n{3,}", "\n\n", clean_desc).strip()
+
+                sal_min: Optional[int] = None
+                sal_max: Optional[int] = None
+                base_sal = item.get("baseSalary")
+                if isinstance(base_sal, dict):
+                    val = base_sal.get("value")
+                    if isinstance(val, dict):
+                        try:
+                            if val.get("minValue") is not None:
+                                sal_min = int(float(val["minValue"]))
+                            if val.get("maxValue") is not None:
+                                sal_max = int(float(val["maxValue"]))
+                            if sal_min is None and val.get("value") is not None:
+                                sal_min = int(float(val["value"]))
+                        except (TypeError, ValueError):
+                            pass
+
                 return {
                     "title": item.get("title"),
                     "company_name": org.get("name") if isinstance(org, dict) else None,
                     "location": loc_text or None,
-                    "description": re.sub(r"<[^>]+>", " ", str(item.get("description") or "")).strip() or None,
+                    "description": clean_desc or None,
                     "employment_type": str(item.get("employmentType") or "").lower(),
+                    "salary_min": sal_min,
+                    "salary_max": sal_max,
                 }
     return {}
 
@@ -205,7 +228,7 @@ def _heuristic_extract_from_text(url: str, page_title: str, body_text: str, json
     location = json_ld.get("location") or ("Hà Nội" if "hà nội" in lower else "Đà Nẵng" if "đà nẵng" in lower else "TP. Hồ Chí Minh")
 
     lines = [ln.strip() for ln in body_text.splitlines() if len(ln.strip()) > 25]
-    description = "\n".join(lines[:6])[:1800] or desc_text or f"Tin tuyển dụng tham khảo từ {url}"
+    description = desc_text[:2200] if json_ld.get("description") else ("\n".join(lines[:6])[:1800] or f"Tin tuyển dụng tham khảo từ {url}")
     requirements = "\n".join(lines[6:12])[:1500] or f"Kỹ năng liên quan: {', '.join(req_skills) or 'Trao đổi khi phỏng vấn'}"
 
     return {
@@ -215,8 +238,8 @@ def _heuristic_extract_from_text(url: str, page_title: str, body_text: str, json
         "company_name": company_name,
         "location": location,
         "job_type": job_type,
-        "salary_min": None,
-        "salary_max": None,
+        "salary_min": json_ld.get("salary_min"),
+        "salary_max": json_ld.get("salary_max"),
         "experience_level": exp_level,
         "description": description,
         "requirements": requirements,
@@ -227,7 +250,7 @@ def _heuristic_extract_from_text(url: str, page_title: str, body_text: str, json
     }
 
 
-async def query_and_extract_job_from_url(raw_url: str) -> Dict[str, Any]:
+async def query_and_extract_job_from_url(raw_url: str, use_ai: bool = True) -> Dict[str, Any]:
     """Fetch a real webpage URL and extract structured recruitment data."""
     url = validate_public_http_url(raw_url)
 
@@ -266,7 +289,8 @@ async def query_and_extract_job_from_url(raw_url: str) -> Dict[str, Any]:
     heuristic_result = _heuristic_extract_from_text(url, page_title, raw_visible, json_ld, parser.og_site)
 
     has_valid_key = bool(
-        settings.GEMINI_API_KEY
+        use_ai
+        and settings.GEMINI_API_KEY
         and settings.GEMINI_API_KEY.strip()
         and settings.GEMINI_API_KEY != "your_gemini_api_key_here"
     )

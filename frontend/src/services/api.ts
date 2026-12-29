@@ -1195,6 +1195,11 @@ export const apiService = {
     };
   },
 
+  async syncRealJobsFromWeb(): Promise<{ status: string; message: string; stats?: { purged_samples: number; imported: number }; total_jobs_in_db?: number }> {
+    const res = await apiClient.post('/jobs/sync-real-jobs', {}, { timeout: 60000 });
+    return res.data;
+  },
+
   // ================= AI COPILOT (CV REVIEW, JD DRAFT, INTERVIEW GUIDE) =================
   async reviewCVWithAI(cvId: string, jobId?: string): Promise<CVAIReview> {
     const res = await apiClient.post(`/cvs/${cvId}/ai-review`, jobId ? { job_id: jobId } : {});

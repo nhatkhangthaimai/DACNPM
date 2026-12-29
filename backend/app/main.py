@@ -72,44 +72,8 @@ async def seed_initial_data():
                 await session.flush()
 
                 session.add(CompanyMember(company_id=company.id, user_id=recruiter.id, role="owner"))
-
-                jobs = [
-                    Job(
-                        id="job-1",
-                        company_id=company.id,
-                        creator_id=recruiter.id,
-                        title="Senior Python Backend Developer",
-                        description="Phát triển hệ thống microservices và REST APIs quy mô lớn bằng Python, FastAPI và cơ sở dữ liệu PostgreSQL.",
-                        requirements="Thành thạo Python, FastAPI, PostgreSQL, Docker, Redis. Có ít nhất 3 năm kinh nghiệm thực tế.",
-                        benefits="Lương hấp dẫn, bảo hiểm sức khoẻ, thưởng tháng 13.",
-                        job_type="full_time",
-                        location="TP.HCM",
-                        salary_min=30000000,
-                        salary_max=55000000,
-                        currency="VND",
-                        experience_level="senior",
-                        status=JobStatus.PUBLISHED,
-                    ),
-                    Job(
-                        id="job-2",
-                        company_id=company.id,
-                        creator_id=recruiter.id,
-                        title="Frontend React & TypeScript Engineer",
-                        description="Xây dựng giao diện ứng dụng web tốc độ cao sử dụng ReactJS, TypeScript và Tailwind CSS.",
-                        requirements="Thành thạo ReactJS, TypeScript, HTML/CSS, REST APIs, Git. Tinh thần trách nhiệm cao.",
-                        benefits="Môi trường làm việc năng động, lộ trình thăng tiến rõ ràng.",
-                        job_type="full_time",
-                        location="TP.HCM",
-                        salary_min=25000000,
-                        salary_max=45000000,
-                        currency="VND",
-                        experience_level="mid",
-                        status=JobStatus.PUBLISHED,
-                    )
-                ]
-                session.add_all(jobs)
                 await session.commit()
-                print("[HireSense AI] Base seed data created successfully.")
+                print("[HireSense AI] Base seed accounts created successfully.")
     except Exception as e:
         print(f"[HireSense AI] Notice on seeding: {e}")
 
@@ -140,15 +104,49 @@ async def lifespan(app: FastAPI):
         # Seed initial base users
         await seed_initial_data()
 
-        # Seed full multi-industry recruitment dataset (50 JDs across 14 industries, 15 companies)
+        # Purge any legacy sample JDs and auto-crawl real multi-industry JDs in background
         try:
+            import asyncio
+            from sqlalchemy import func
+            from sqlalchemy.future import select
             from app.core.database import AsyncSessionLocal
-            from app.core.seeder import seed_all_multi_industry_data
+            from app.models.entities import Job, User, UserRole
+            from app.core.security import get_password_hash
+            from app.ai.real_job_crawler import purge_sample_jobs, crawl_and_import_real_jobs
+            from app.api.v1.endpoints.jobs import invalidate_jobs_cache
+
             async with AsyncSessionLocal() as session:
-                stats = await seed_all_multi_industry_data(session)
-                print(f"[HireSense AI] Multi-industry seeding completed: {stats}")
+                gen_user = (await session.execute(select(User).where(User.email == "user.demo@hiresense.ai"))).scalars().first()
+                if not gen_user:
+                    session.add(User(
+                        id="user-general-1",
+                        email="user.demo@hiresense.ai",
+                        hashed_password=get_password_hash("password123"),
+                        full_name="Lê Minh Tâm (Người dùng)",
+                        phone="0903 456 789",
+                        role=UserRole.USER,
+                        is_active=True,
+                        is_verified=True,
+                    ))
+                    await session.commit()
+
+                purged = await purge_sample_jobs(session)
+                real_count = (await session.execute(select(func.count(Job.id)).where(Job.id.like("job-real-%")))).scalar() or 0
+                print(f"[HireSense AI] Startup JD check: purged_samples={purged}, existing_real_jobs={real_count}")
+
+            if real_count < 10:
+                async def _bg_crawl_real_jobs():
+                    try:
+                        async with AsyncSessionLocal() as bg_session:
+                            res = await crawl_and_import_real_jobs(bg_session)
+                            invalidate_jobs_cache()
+                            print(f"[HireSense AI] Background real JD crawl completed: {res}")
+                    except Exception as bg_err:
+                        print(f"[HireSense AI] Background real JD crawl notice: {bg_err}")
+
+                asyncio.create_task(_bg_crawl_real_jobs())
         except Exception as seed_err:
-            print(f"[HireSense AI] Multi-industry seeding notice: {seed_err}")
+            print(f"[HireSense AI] Real JD initialization notice: {seed_err}")
 
     except Exception as e:
         print(f"[HireSense AI] Notice: Could not connect to database on startup ({e}). API running in fallback/standalone mode.")

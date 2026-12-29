@@ -228,24 +228,24 @@ async def get_jobs(
     return response
 
 
+@router.post("/sync-real-jobs", tags=["Jobs"])
 @router.post("/seed-multi-industry", tags=["Jobs"])
 @router.get("/seed-multi-industry", tags=["Jobs"])
-async def trigger_seed_multi_industry(db: AsyncSession = Depends(get_db)):
+async def trigger_sync_real_jobs(db: AsyncSession = Depends(get_db)):
     """
-    Public & Admin trigger endpoint to seed all 50 multi-industry jobs and 15 companies.
-    100% idempotent: will not create duplicates.
+    Purge legacy sample/seed JDs and crawl real multi-industry JDs from public recruitment websites.
     """
+    from app.ai.real_job_crawler import crawl_and_import_real_jobs
+    stats = await crawl_and_import_real_jobs(db)
     invalidate_jobs_cache()
-    from app.core.seeder import seed_all_multi_industry_data
-    stats = await seed_all_multi_industry_data(db)
 
     count_res = await db.execute(select(Job))
     total_jobs = len(count_res.scalars().all())
 
     return {
         "status": "success",
-        "message": "Seeded 50 multi-industry jobs and 15 companies successfully.",
-        "newly_created": stats,
+        "message": f"Đã xóa {stats['purged_samples']} JD mẫu và đồng bộ {stats['imported']} JD thực tế đa ngành nghề từ Web.",
+        "stats": stats,
         "total_jobs_in_db": total_jobs
     }
 
