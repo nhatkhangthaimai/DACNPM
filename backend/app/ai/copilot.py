@@ -9,17 +9,12 @@ import asyncio
 import json
 from typing import Any, Dict, List, Optional
 
-from app.ai.pipeline import genai, mask_pii_for_llm, normalize_skill
+from app.ai.pipeline import gemini_generate_text, get_gemini_client, mask_pii_for_llm, normalize_skill
 from app.core.config import settings
 
 
 def _has_gemini() -> bool:
-    return bool(
-        genai
-        and settings.GEMINI_API_KEY
-        and settings.GEMINI_API_KEY.strip()
-        and settings.GEMINI_API_KEY != "your_gemini_api_key_here"
-    )
+    return get_gemini_client() is not None
 
 
 def _strip_json_fences(raw_text: str) -> str:
@@ -39,12 +34,11 @@ async def _call_gemini_json(prompt: str) -> Optional[Dict[str, Any]]:
     candidates = list(dict.fromkeys([m for m in [settings.GEMINI_MODEL, "gemini-3.5-flash-lite", "gemini-3.5-flash"] if m]))
     for model_name in candidates:
         try:
-            model = genai.GenerativeModel(model_name)
-            resp = await asyncio.wait_for(
-                asyncio.to_thread(model.generate_content, prompt, request_options={"timeout": 12.0}),
+            raw = await asyncio.wait_for(
+                asyncio.to_thread(gemini_generate_text, model_name, prompt),
                 timeout=15.0,
             )
-            parsed = json.loads(_strip_json_fences(resp.text or ""))
+            parsed = json.loads(_strip_json_fences(raw))
             if isinstance(parsed, dict):
                 parsed["_model_version"] = model_name
                 return parsed

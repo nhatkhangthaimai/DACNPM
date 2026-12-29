@@ -1267,6 +1267,32 @@ export const apiService = {
     };
   },
 
+  async getRecommendedJobs(cvId?: string, limit = 4): Promise<
+    Array<{
+      job: Job;
+      overallScore: number;
+      matchedSkills: string[];
+      missingRequiredSkills: string[];
+      aiExplanation: string;
+    }>
+  > {
+    try {
+      const res = await apiClient.get('/matching/recommended-jobs', {
+        params: { ...(cvId ? { cv_id: cvId } : {}), limit },
+      });
+      if (!Array.isArray(res.data)) return [];
+      return res.data.map((item: any) => ({
+        job: mapServerJob(item.job),
+        overallScore: item.overall_score ?? 0,
+        matchedSkills: item.matched_skills || [],
+        missingRequiredSkills: item.missing_required_skills || [],
+        aiExplanation: item.ai_explanation || '',
+      }));
+    } catch {
+      return [];
+    }
+  },
+
   // ================= AI COPILOT (CV REVIEW, JD DRAFT, INTERVIEW GUIDE) =================
   async reviewCVWithAI(cvId: string, jobId?: string): Promise<CVAIReview> {
     const res = await apiClient.post(`/cvs/${cvId}/ai-review`, jobId ? { job_id: jobId } : {});

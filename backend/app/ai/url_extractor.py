@@ -15,7 +15,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from app.ai.pipeline import COMMON_MULTI_INDUSTRY_SKILLS, genai
+from app.ai.pipeline import COMMON_MULTI_INDUSTRY_SKILLS, gemini_generate_text, get_gemini_client
 from app.core.config import settings
 
 
@@ -288,13 +288,7 @@ async def query_and_extract_job_from_url(raw_url: str, use_ai: bool = True) -> D
 
     heuristic_result = _heuristic_extract_from_text(url, page_title, raw_visible, json_ld, parser.og_site)
 
-    has_valid_key = bool(
-        use_ai
-        and settings.GEMINI_API_KEY
-        and settings.GEMINI_API_KEY.strip()
-        and settings.GEMINI_API_KEY != "your_gemini_api_key_here"
-    )
-    if not genai or not has_valid_key:
+    if not use_ai or not get_gemini_client():
         return heuristic_result
 
     prompt = f"""
@@ -323,12 +317,10 @@ async def query_and_extract_job_from_url(raw_url: str, use_ai: bool = True) -> D
 
     for model_name in list(dict.fromkeys([m for m in [settings.GEMINI_MODEL, "gemini-3.5-flash-lite", "gemini-3.5-flash"] if m])):
         try:
-            model = genai.GenerativeModel(model_name)
-            ai_resp = await asyncio.wait_for(
-                asyncio.to_thread(model.generate_content, prompt, request_options={"timeout": 12.0}),
+            txt = await asyncio.wait_for(
+                asyncio.to_thread(gemini_generate_text, model_name, prompt),
                 timeout=15.0,
             )
-            txt = (ai_resp.text or "").strip()
             if txt.startswith("```json"):
                 txt = txt[7:]
             if txt.startswith("```"):

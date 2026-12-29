@@ -269,18 +269,27 @@ async def semantic_search_jobs(
     limit: int = Query(15, ge=1, le=50),
     db: AsyncSession = Depends(get_db),
 ):
-    """Natural-language vector semantic job search using Gemini retrieval_query embedding + keyword boost."""
+    """Natural-language vector semantic job search using PostgreSQL pgvector (<=>) + keyword boost."""
     import asyncio
+    import app.models.entities as entities_mod
     from app.ai.pipeline import compute_dense_cosine_similarity
 
     query_vec = await asyncio.to_thread(generate_embedding, q, False, "retrieval_query")
     if not query_vec:
         query_vec = generate_embedding(q, fast=True)
-    res = await db.execute(
+
+    base_query = (
         select(Job)
         .options(selectinload(Job.company), selectinload(Job.job_skills).selectinload(JobSkill.skill))
         .where(Job.status == JobStatus.PUBLISHED)
     )
+    if entities_mod.PGVECTOR_EXT_AVAILABLE and query_vec:
+        try:
+            base_query = base_query.order_by(Job.embedding.cosine_distance(query_vec).nullslast()).limit(60)
+        except Exception:
+            pass
+
+    res = await db.execute(base_query)
     jobs = res.scalars().all()
     q_tokens = {t.strip().lower() for t in re.split(r"\s+", q) if len(t.strip()) >= 2}
 

@@ -86,6 +86,9 @@ export const UserHomePage: React.FC = () => {
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
   const [savedJobIds, setSavedJobIds] = useState<Set<string>>(new Set());
   const [onlySaved, setOnlySaved] = useState(false);
+  const [recommendedJobs, setRecommendedJobs] = useState<
+    Array<{ job: Job; overallScore: number; matchedSkills: string[]; aiExplanation: string }>
+  >([]);
 
   // 1-Click Apply Modal
   const [showApplyModal, setShowApplyModal] = useState(false);
@@ -108,8 +111,15 @@ export const UserHomePage: React.FC = () => {
     } else {
       setSavedJobIds(new Set());
       setOnlySaved(false);
+      setRecommendedJobs([]);
     }
   }, [isAuthenticated]);
+
+  useEffect(() => {
+    if (isAuthenticated && cvs.some((c) => c.extractionStatus === 'completed')) {
+      apiService.getRecommendedJobs(selectedCvId || undefined, 4).then(setRecommendedJobs).catch(() => {});
+    }
+  }, [isAuthenticated, cvs, selectedCvId]);
 
   const handleToggleSaveJob = async (jobId: string) => {
     if (!isAuthenticated) {
@@ -388,6 +398,52 @@ export const UserHomePage: React.FC = () => {
                   </button>
                 );
               })}
+            </div>
+          </section>
+        )}
+
+        {/* Proactive AI Auto-Match Strip (when user has a completed CV) */}
+        {isAuthenticated && recommendedJobs.length > 0 && (
+          <section className="space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-5 h-5 text-[#5942be]" />
+                <h2 className="font-heading text-lg font-bold text-signal-navy">
+                  Việc làm hợp nhất với CV của bạn (AI Auto-Match)
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigate('/user/matching')}
+                className="text-xs font-semibold text-signal-navy hover:underline"
+              >
+                Phân tích chi tiết →
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+              {recommendedJobs.map((rec) => (
+                <button
+                  key={rec.job.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedJobId(rec.job.id);
+                    const el = document.getElementById('job-explorer-section');
+                    el?.scrollIntoView({ behavior: 'smooth' });
+                  }}
+                  className="text-left p-4 rounded-2xl border border-[#5942be]/25 bg-gradient-to-br from-white to-[#f6f3ff] hover:border-[#5942be] transition-all space-y-2 shadow-sm"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#5942be] text-white">
+                      Hợp {Math.round(rec.overallScore)}%
+                    </span>
+                    <span className="text-[11px] text-signal-slate truncate">{rec.job.location}</span>
+                  </div>
+                  <div className="font-heading font-bold text-sm text-signal-navy line-clamp-1">
+                    {rec.job.title}
+                  </div>
+                  <div className="text-xs text-signal-slate line-clamp-1">{rec.job.companyName}</div>
+                </button>
+              ))}
             </div>
           </section>
         )}

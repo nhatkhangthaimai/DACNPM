@@ -22,18 +22,41 @@ except Exception:
     HAS_HEIF = False
 
 try:
-    import google.generativeai as genai
+    from google import genai
+    from google.genai import types as genai_types
 except ImportError:
     genai = None
+    genai_types = None
 
 from app.core.config import settings
 
-# Configure Gemini if key is provided and SDK is installed
-if genai and settings.GEMINI_API_KEY and settings.GEMINI_API_KEY != "your_gemini_api_key_here":
-    try:
-        genai.configure(api_key=settings.GEMINI_API_KEY)
-    except Exception as e:
-        print(f"[Gemini Config] Notice: {e}")
+_GEMINI_CLIENT = None
+
+
+def get_gemini_client():
+    """Return singleton google.genai.Client if SDK and valid API key are available."""
+    global _GEMINI_CLIENT
+    if not genai:
+        return None
+    api_key = (settings.GEMINI_API_KEY or "").strip()
+    if not api_key or api_key == "your_gemini_api_key_here":
+        return None
+    if _GEMINI_CLIENT is None:
+        try:
+            _GEMINI_CLIENT = genai.Client(api_key=api_key)
+        except Exception as e:
+            print(f"[Gemini Config] Notice: {e}")
+            return None
+    return _GEMINI_CLIENT
+
+
+def gemini_generate_text(model_name: str, contents: Any) -> str:
+    """Unified synchronous text/multimodal generation using the modern google-genai SDK."""
+    client = get_gemini_client()
+    if not client:
+        raise RuntimeError("Gemini client is not configured.")
+    resp = client.models.generate_content(model=model_name, contents=contents)
+    return (getattr(resp, "text", None) or "").strip()
 
 
 # ================= SKILL SYNONYM & CANONICAL DICTIONARY =================
@@ -677,13 +700,12 @@ def extract_image_cv(file_bytes: bytes, file_name: str) -> Tuple[str, bool, str]
         settings.GEMINI_API_KEY != "your_gemini_api_key_here"
     )
 
-    if genai and has_valid_key:
+    if get_gemini_client():
         vision_models = list(dict.fromkeys([
             m for m in [settings.GEMINI_MODEL, "gemini-3.5-flash-lite", "gemini-3.5-flash"] if m
         ]))
         for model_name in vision_models:
             try:
-                model = genai.GenerativeModel(model_name)
                 prompt = """
             Bạn là Chuyên gia AI Phân tích CV & Nhận diện Tài liệu Tuyển dụng (HireSense AI Vision Engine).
             Hãy đọc kỹ toàn bộ văn bản trong bức ảnh này (hỗ trợ cả tiếng Việt có dấu và tiếng Anh).
@@ -700,8 +722,7 @@ def extract_image_cv(file_bytes: bytes, file_name: str) -> Tuple[str, bool, str]
             3. Nếu ảnh bị mờ hoàn toàn, không có chữ, hoặc không phải là CV, hãy trả về đúng từ khóa:
                ERROR: IMAGE_UNREADABLE
             """
-                response = model.generate_content([image, prompt], request_options={"timeout": 20.0})
-                resp_text = response.text.strip() if response and response.text else ""
+                resp_text = gemini_generate_text(model_name, [image, prompt])
 
                 if not resp_text or "ERROR: IMAGE_UNREADABLE" in resp_text:
                     return "", False, "Hình ảnh CV bị mờ hoặc không chứa nội dung văn bản có thể đọc được. Vui lòng chụp rõ nét hơn hoặc tải file PDF/DOCX."
@@ -830,20 +851,23 @@ def generate_embedding(text: str, fast: bool = False, task_type: str = "retrieva
     cleaned_text = clean_and_normalize_text(text)[:2048]
 
     # Try live Gemini embedding if configured and fast mode is False
-    if not fast and genai and settings.GEMINI_API_KEY and settings.GEMINI_API_KEY != "your_gemini_api_key_here":
+    client = None if fast else get_gemini_client()
+    if client:
         try:
-            embed_kwargs: Dict[str, Any] = {
-                "model": settings.EMBEDDING_MODEL,
-                "content": cleaned_text,
-                "task_type": task_type,
-                "request_options": {"timeout": 8.0},
-            }
+            config_kwargs: Dict[str, Any] = {"task_type": task_type}
             if "gemini-embedding" in settings.EMBEDDING_MODEL:
-                embed_kwargs["output_dimensionality"] = 768
-            result = genai.embed_content(**embed_kwargs)
-            emb = result.get("embedding")
-            if emb:
-                return emb[:768]
+                config_kwargs["output_dimensionality"] = 768
+            embed_cfg = genai_types.EmbedContentConfig(**config_kwargs) if genai_types else None
+            result = client.models.embed_content(
+                model=settings.EMBEDDING_MODEL,
+                contents=cleaned_text,
+                config=embed_cfg,
+            )
+            embeddings = getattr(result, "embeddings", None)
+            if embeddings and len(embeddings) > 0:
+                values = getattr(embeddings[0], "values", None)
+                if values:
+                    return list(values)[:768]
         except Exception as e:
             print(f"[Gemini Embedding Warning]: {e}")
 
@@ -1042,7 +1066,6 @@ async def gemini_extract_structured_cv(raw_text: str) -> Dict[str, Any]:
     last_error = None
     for model_name in model_candidates:
         try:
-            model = genai.GenerativeModel(model_name)
             prompt = f"""
             You are a Senior Talent AI Extraction Engine. Extract all factual information strictly from the following CV text.
             
@@ -1099,15 +1122,10 @@ async def gemini_extract_structured_cv(raw_text: str) -> Dict[str, Any]:
                 "missing_fields": [string]
             }}
             """
-            response = await asyncio.wait_for(
-                asyncio.to_thread(
-                    model.generate_content,
-                    prompt,
-                    request_options={"timeout": 12.0},
-                ),
+            text = await asyncio.wait_for(
+                asyncio.to_thread(gemini_generate_text, model_name, prompt),
                 timeout=15.0,
             )
-            text = response.text.strip()
             if text.startswith("```json"):
                 text = text[7:]
             if text.startswith("```"):

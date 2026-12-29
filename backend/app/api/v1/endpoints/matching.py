@@ -1,12 +1,14 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from typing import Optional
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
 
 from app.ai.pipeline import calculate_hybrid_match
-from app.api.v1.endpoints.jobs import extract_job_skills
+from app.api.v1.endpoints.jobs import _build_job_response, extract_job_skills
 from app.core.database import get_db
-from app.models.entities import CV, Job, JobSkill, MatchResult
+from app.core.security import get_current_user_payload
+from app.models.entities import CV, CandidateProfile, Job, JobSkill, JobStatus, MatchResult
 from app.schemas.all_schemas import MatchRequest, MatchScoreBreakdown
 
 router = APIRouter()
@@ -193,3 +195,79 @@ async def get_all_cv_match_results(
         }
         for r in records
     ]
+
+
+@router.get("/recommended-jobs")
+async def get_recommended_jobs_for_cv(
+    cv_id: Optional[str] = None,
+    limit: int = Query(6, ge=1, le=20),
+    db: AsyncSession = Depends(get_db),
+    auth_payload: Optional[dict] = Depends(get_current_user_payload),
+):
+    """Proactive AI Auto-Match: rank published jobs for the user's primary (or specified) CV."""
+    cv = None
+    if cv_id:
+        cv = (await db.execute(select(CV).where(CV.id == cv_id))).scalars().first()
+    elif auth_payload and auth_payload.get("sub"):
+        user_id = auth_payload["sub"]
+        prof = (await db.execute(select(CandidateProfile).where(CandidateProfile.user_id == user_id))).scalars().first()
+        if prof:
+            cv_res = await db.execute(
+                select(CV)
+                .where(CV.candidate_profile_id == prof.id, CV.extraction_status == "completed")
+                .order_by(CV.is_primary.desc(), CV.created_at.desc())
+                .limit(1)
+            )
+            cv = cv_res.scalars().first()
+
+    if not cv or cv.extraction_status != "completed" or not cv.parsed_data:
+        return []
+
+    cv_payload = dict(cv.parsed_data)
+    if cv.embedding is not None:
+        cv_payload["embedding"] = list(cv.embedding)
+
+    jobs_res = await db.execute(
+        select(Job)
+        .options(selectinload(Job.company), selectinload(Job.job_skills).selectinload(JobSkill.skill))
+        .where(Job.status == JobStatus.PUBLISHED)
+        .limit(80)
+    )
+    jobs = jobs_res.scalars().all()
+
+    scored_items = []
+    for job in jobs:
+        req_skills, pref_skills, skill_weights = [], [], {}
+        if job.job_skills:
+            for js in job.job_skills:
+                if js.skill:
+                    skill_weights[js.skill.normalized_name] = float(js.importance_weight or 1.0)
+                    (req_skills if js.is_required else pref_skills).append(js.skill.name)
+        if not req_skills and not pref_skills:
+            req_skills, pref_skills = extract_job_skills(job.title, job.requirements, job.description)
+
+        match_out = calculate_hybrid_match(
+            cv_payload,
+            {
+                "title": job.title,
+                "description": job.description,
+                "requirements": job.requirements,
+                "experience_level": job.experience_level,
+                "required_skills": req_skills,
+                "preferred_skills": pref_skills,
+                "skill_weights": skill_weights,
+                "embedding": list(job.embedding) if job.embedding is not None else None,
+            },
+        )
+        scored_items.append(
+            {
+                "job": _build_job_response(job),
+                "overall_score": match_out["overall_score"],
+                "matched_skills": match_out["matched_skills"][:6],
+                "missing_required_skills": match_out["missing_required_skills"][:4],
+                "ai_explanation": match_out["ai_explanation"],
+            }
+        )
+
+    scored_items.sort(key=lambda x: x["overall_score"], reverse=True)
+    return scored_items[:limit]
