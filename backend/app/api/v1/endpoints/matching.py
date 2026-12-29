@@ -78,7 +78,7 @@ async def calculate_match(data: MatchRequest, db: AsyncSession = Depends(get_db)
     if job.job_skills:
         for js in job.job_skills:
             if js.skill:
-                skill_weights[js.skill.normalized_name] = float(js.weight or 1.0)
+                skill_weights[js.skill.normalized_name] = float(js.importance_weight or 1.0)
                 if js.is_required:
                     req_skills.append(js.skill.name)
                 else:

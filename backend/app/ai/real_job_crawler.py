@@ -182,15 +182,18 @@ async def _get_or_create_company(session: AsyncSession, company_name: str, indus
 
 
 async def _upsert_skill(session: AsyncSession, skill_name: str) -> Skill:
-    norm = normalize_skill(skill_name) or skill_name.lower().strip()
-    res = await session.execute(select(Skill).where(Skill.normalized_name == norm))
+    clean_name = skill_name.strip()[:80]
+    norm = (normalize_skill(clean_name) or clean_name.lower())[:80]
+    res = await session.execute(
+        select(Skill).where(or_(Skill.normalized_name == norm, Skill.name == clean_name))
+    )
     sk = res.scalars().first()
     if sk:
         return sk
     sk = Skill(
-        name=skill_name.strip()[:80],
-        normalized_name=norm[:80],
-        category="technical",
+        name=clean_name,
+        normalized_name=norm,
+        category="hard",
     )
     session.add(sk)
     await session.flush()
@@ -289,7 +292,7 @@ async def crawl_and_import_real_jobs(
                 continue
             seen_sk.add(norm)
             sk = await _upsert_skill(session, sk_name)
-            session.add(JobSkill(job_id=job.id, skill_id=sk.id, is_required=True, weight=1.5))
+            session.add(JobSkill(job_id=job.id, skill_id=sk.id, is_required=True, importance_weight=1.5))
 
         for sk_name in (item.get("preferred_skills") or [])[:5]:
             norm = normalize_skill(sk_name)
@@ -297,7 +300,7 @@ async def crawl_and_import_real_jobs(
                 continue
             seen_sk.add(norm)
             sk = await _upsert_skill(session, sk_name)
-            session.add(JobSkill(job_id=job.id, skill_id=sk.id, is_required=False, weight=1.0))
+            session.add(JobSkill(job_id=job.id, skill_id=sk.id, is_required=False, importance_weight=1.0))
 
         imported += 1
 
