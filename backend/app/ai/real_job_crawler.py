@@ -20,6 +20,7 @@ from app.ai.url_extractor import _extract_skills_from_text, query_and_extract_jo
 from app.models.entities import (
     Application,
     Company,
+    CompanyMember,
     Job,
     JobReport,
     JobSkill,
@@ -62,14 +63,18 @@ async def purge_sample_jobs(session: AsyncSession) -> int:
     await session.execute(delete(JobReport).where(JobReport.job_id.in_(sample_ids)))
     await session.execute(delete(Job).where(Job.id.in_(sample_ids)))
 
-    # Also clean up empty legacy seed companies that no longer have any jobs
+    # Also clean up empty legacy seed companies (and their CompanyMember rows)
     used_comp_ids = select(Job.company_id).distinct()
-    await session.execute(
-        delete(Company).where(
+    empty_comp_res = await session.execute(
+        select(Company.id).where(
             Company.id.like("comp-seed-%"),
             ~Company.id.in_(used_comp_ids),
         )
     )
+    empty_comp_ids = [row[0] for row in empty_comp_res.all()]
+    if empty_comp_ids:
+        await session.execute(delete(CompanyMember).where(CompanyMember.company_id.in_(empty_comp_ids)))
+        await session.execute(delete(Company).where(Company.id.in_(empty_comp_ids)))
     await session.commit()
     logger.info(f"Purged {len(sample_ids)} sample/seed JDs from database.")
     return len(sample_ids)
@@ -251,11 +256,11 @@ async def crawl_and_import_real_jobs(
         if source_url and source_url not in benefits:
             benefits = f"{benefits}\nNguồn tin gốc: {source_url}".strip()
 
-        emb_vec = await asyncio.to_thread(
-            generate_embedding,
-            f"{title} {desc[:400]} {' '.join(item.get('required_skills') or [])}",
-            False,
-        )
+        emb_text = f"{title} {desc[:400]} {' '.join(item.get('required_skills') or [])}"
+        try:
+            emb_vec = await asyncio.to_thread(generate_embedding, emb_text, False)
+        except Exception:
+            emb_vec = generate_embedding(emb_text, fast=True)
 
         job = Job(
             id=job_id,
