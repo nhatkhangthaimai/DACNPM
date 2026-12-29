@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { apiService } from '../../services/api';
 import { Job, MatchScoreBreakdown } from '../../types';
 import { PageHeader } from '../../components/layout/PageHeader';
@@ -18,8 +19,18 @@ import {
 } from 'lucide-react';
 
 export const JobDiscovery: React.FC = () => {
-  const { user } = useAuth();
+  const { user, isAuthenticated } = useAuth();
+  const navigate = useNavigate();
   const { invalidateJobs, invalidateApplications, invalidateNotifications } = useInvalidateQueries();
+
+  const handleRequestApply = (job: Job) => {
+    if (!isAuthenticated) {
+      navigate('/login');
+      return;
+    }
+    setApplyError(null);
+    setSelectedJobForApply(job);
+  };
 
   // Filter States
   const [searchQuery, setSearchQuery] = useState('');
@@ -529,7 +540,7 @@ export const JobDiscovery: React.FC = () => {
                 job={job}
                 matchScore={score}
                 onViewDetails={(j) => setSelectedJobForDetail(j)}
-                onApply={(j) => setSelectedJobForApply(j)}
+                onApply={handleRequestApply}
               />
             );
           })
@@ -737,8 +748,7 @@ export const JobDiscovery: React.FC = () => {
                   onClick={() => {
                     const target = selectedJobForDetail;
                     setSelectedJobForDetail(null);
-                    setApplyError(null);
-                    setSelectedJobForApply(target);
+                    handleRequestApply(target);
                   }}
                 >
                   Ứng tuyển vị trí này

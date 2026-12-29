@@ -69,7 +69,7 @@ const formatSalary = (min?: number, max?: number, currency = 'VND') => {
  * - Split-pane Job List (left) + Live Job Detail & 1-Click Apply (right)
  */
 export const UserHomePage: React.FC = () => {
-  const { user } = useAuth();
+  const { user, isAuthenticated } = useAuth();
   const navigate = useNavigate();
   const { data: jobs = [], isLoading: jobsLoading } = useJobs();
   const { data: cvs = [] } = useCandidateCVs(user?.id);
@@ -145,6 +145,10 @@ export const UserHomePage: React.FC = () => {
   }, [publishedJobs]);
 
   const handleOpenApply = () => {
+    if (!isAuthenticated) {
+      navigate('/login');
+      return;
+    }
     setApplyFeedback(null);
     setShowApplyModal(true);
   };
@@ -197,7 +201,7 @@ export const UserHomePage: React.FC = () => {
     }
   };
 
-  const firstName = user?.fullName ? user.fullName.split('(')[0].trim() : 'bạn';
+  const firstName = user?.fullName ? user.fullName.split('(')[0].trim() : 'Bạn';
 
   return (
     <div>

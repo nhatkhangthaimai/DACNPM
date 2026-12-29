@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { NavLink, Navigate, Outlet, useNavigate } from 'react-router-dom';
+import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useInvalidateQueries, useNotifications } from '../../hooks/useQueries';
 import { apiService } from '../../services/api';
@@ -29,10 +29,6 @@ export const UserPortalLayout: React.FC = () => {
   const { data: notifications = [] } = useNotifications(user?.id);
   const { invalidateNotifications } = useInvalidateQueries();
   const unreadCount = notifications.filter((n) => !n.isRead).length;
-
-  if (!isAuthenticated) {
-    return <Navigate to="/login" replace />;
-  }
 
   const navItems = [
     { label: 'Tìm việc làm', path: '/user/home', icon: Home },
@@ -93,86 +89,111 @@ export const UserPortalLayout: React.FC = () => {
             </nav>
           </div>
 
-          {/* Right: Notifications + User Profile + Logout */}
+          {/* Right: Auth controls or Guest Login/Register */}
           <div className="flex items-center gap-2 sm:gap-3">
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setShowNotifs((prev) => !prev)}
-                aria-label="Thông báo"
-                className="p-2 rounded-xl text-slate-200 hover:text-white hover:bg-signal-navy-light transition-colors relative"
-              >
-                <Bell className="w-5 h-5" />
-                {unreadCount > 0 && (
-                  <span className="absolute top-1 right-1 min-w-[16px] h-4 px-1 bg-signal-coral text-white text-[10px] font-bold rounded-full flex items-center justify-center">
-                    {unreadCount > 9 ? '9+' : unreadCount}
-                  </span>
-                )}
-              </button>
-
-              {showNotifs && (
-                <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white text-signal-navy rounded-2xl shadow-2xl border border-slate-200 p-4 z-50">
-                  <div className="flex items-center justify-between pb-2.5 mb-2.5 border-b border-slate-100">
-                    <span className="font-heading font-bold text-sm">
-                      Thông báo ({unreadCount} mới)
-                    </span>
+            {isAuthenticated ? (
+              <>
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setShowNotifs((prev) => !prev)}
+                    aria-label="Thông báo"
+                    className="p-2 rounded-xl text-slate-200 hover:text-white hover:bg-signal-navy-light transition-colors relative"
+                  >
+                    <Bell className="w-5 h-5" />
                     {unreadCount > 0 && (
-                      <button
-                        type="button"
-                        onClick={handleMarkAllRead}
-                        className="text-xs font-semibold text-signal-navy hover:underline"
-                      >
-                        Đánh dấu đã đọc
-                      </button>
+                      <span className="absolute top-1 right-1 min-w-[16px] h-4 px-1 bg-signal-coral text-white text-[10px] font-bold rounded-full flex items-center justify-center">
+                        {unreadCount > 9 ? '9+' : unreadCount}
+                      </span>
                     )}
-                  </div>
-                  <div className="space-y-2 max-h-72 overflow-y-auto">
-                    {notifications.length > 0 ? (
-                      notifications.slice(0, 8).map((n) => (
-                        <button
-                          key={n.id}
-                          type="button"
-                          onClick={() => handleNotificationClick(n.id, n.link)}
-                          className={`w-full text-left p-3 rounded-xl border text-xs space-y-1 ${
-                            n.isRead
-                              ? 'bg-signal-offwhite border-slate-100'
-                              : 'bg-signal-lime/15 border-signal-lime/40'
-                          }`}
-                        >
-                          <div className="font-semibold text-signal-navy">{n.title}</div>
-                          <p className="text-slate-600">{n.message}</p>
-                        </button>
-                      ))
-                    ) : (
-                      <p className="text-xs text-slate-400 text-center py-4">
-                        Chưa có thông báo nào.
-                      </p>
-                    )}
-                  </div>
+                  </button>
+
+                  {showNotifs && (
+                    <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white text-signal-navy rounded-2xl shadow-2xl border border-slate-200 p-4 z-50">
+                      <div className="flex items-center justify-between pb-2.5 mb-2.5 border-b border-slate-100">
+                        <span className="font-heading font-bold text-sm">
+                          Thông báo ({unreadCount} mới)
+                        </span>
+                        {unreadCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={handleMarkAllRead}
+                            className="text-xs font-semibold text-signal-navy hover:underline"
+                          >
+                            Đánh dấu đã đọc
+                          </button>
+                        )}
+                      </div>
+                      <div className="space-y-2 max-h-72 overflow-y-auto">
+                        {notifications.length > 0 ? (
+                          notifications.slice(0, 8).map((n) => (
+                            <button
+                              key={n.id}
+                              type="button"
+                              onClick={() => handleNotificationClick(n.id, n.link)}
+                              className={`w-full text-left p-3 rounded-xl border text-xs space-y-1 ${
+                                n.isRead
+                                  ? 'bg-signal-offwhite border-slate-100'
+                                  : 'bg-signal-lime/15 border-signal-lime/40'
+                              }`}
+                            >
+                              <div className="font-semibold text-signal-navy">{n.title}</div>
+                              <p className="text-slate-600">{n.message}</p>
+                            </button>
+                          ))
+                        ) : (
+                          <p className="text-xs text-slate-400 text-center py-4">
+                            Chưa có thông báo nào.
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
 
-            <button
-              type="button"
-              onClick={() => navigate('/user/profile')}
-              className="hidden sm:inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-signal-navy-light border border-signal-navy-border hover:border-signal-lime/60 text-xs font-medium text-white transition-colors"
-            >
-              <UserIcon className="w-3.5 h-3.5 text-signal-lime" />
-              <span className="max-w-[140px] truncate">{user?.fullName || 'Tài khoản'}</span>
-            </button>
+                <button
+                  type="button"
+                  onClick={() => navigate('/user/profile')}
+                  className="hidden sm:inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-signal-navy-light border border-signal-navy-border hover:border-signal-lime/60 text-xs font-medium text-white transition-colors"
+                >
+                  <UserIcon className="w-3.5 h-3.5 text-signal-lime" />
+                  <span className="max-w-[140px] truncate">{user?.fullName || 'Tài khoản'}</span>
+                </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                logout();
-                navigate('/login');
-              }}
-              title="Đăng xuất"
-              className="p-2 rounded-xl text-slate-300 hover:text-signal-coral hover:bg-signal-navy-light transition-colors"
-            >
-              <LogOut className="w-4 h-4" />
-            </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    logout();
+                    navigate('/user/home');
+                  }}
+                  title="Đăng xuất"
+                  className="p-2 rounded-xl text-slate-300 hover:text-signal-coral hover:bg-signal-navy-light transition-colors"
+                >
+                  <LogOut className="w-4 h-4" />
+                </button>
+              </>
+            ) : (
+              <div className="hidden sm:flex items-center gap-2">
+                <NavLink
+                  to="/register/recruiter"
+                  className="px-3 py-1.5 rounded-xl text-xs font-medium text-slate-300 hover:text-white hover:bg-signal-navy-light transition-colors"
+                >
+                  Dành cho Nhà tuyển dụng
+                </NavLink>
+                <NavLink
+                  to="/register/user"
+                  className="px-3.5 py-1.5 rounded-xl text-xs font-semibold text-white border border-signal-navy-border hover:border-signal-lime/60 transition-colors"
+                >
+                  Đăng ký
+                </NavLink>
+                <NavLink
+                  to="/login"
+                  className="px-4 py-1.5 rounded-xl text-xs font-bold bg-signal-lime text-signal-navy hover:bg-signal-lime-hover transition-colors"
+                >
+                  Đăng nhập
+                </NavLink>
+              </div>
+            )}
 
             <button
               type="button"
@@ -206,14 +227,40 @@ export const UserPortalLayout: React.FC = () => {
                 </NavLink>
               );
             })}
-            <NavLink
-              to="/user/profile"
-              onClick={() => setMobileMenuOpen(false)}
-              className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-200"
-            >
-              <UserIcon className="w-4 h-4" />
-              <span>Thông tin cá nhân</span>
-            </NavLink>
+            {isAuthenticated ? (
+              <NavLink
+                to="/user/profile"
+                onClick={() => setMobileMenuOpen(false)}
+                className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-200"
+              >
+                <UserIcon className="w-4 h-4" />
+                <span>Thông tin cá nhân</span>
+              </NavLink>
+            ) : (
+              <div className="pt-2 mt-2 border-t border-signal-navy-border flex flex-col gap-2">
+                <NavLink
+                  to="/login"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="text-center px-4 py-2.5 rounded-xl text-sm font-bold bg-signal-lime text-signal-navy"
+                >
+                  Đăng nhập
+                </NavLink>
+                <NavLink
+                  to="/register/user"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="text-center px-4 py-2.5 rounded-xl text-sm font-medium text-white border border-signal-navy-border"
+                >
+                  Đăng ký tài khoản
+                </NavLink>
+                <NavLink
+                  to="/register/recruiter"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="text-center px-4 py-2 rounded-xl text-xs text-slate-300"
+                >
+                  Dành cho Nhà tuyển dụng
+                </NavLink>
+              </div>
+            )}
           </div>
         )}
       </header>

@@ -10,10 +10,15 @@ const LoginPage = lazy(() => import('../pages/auth/LoginPage').then(m => ({ defa
 
 function HomeRedirect() {
   const { isAuthenticated, role } = useAuth();
-  if (!isAuthenticated) return <Navigate to="/login" replace />;
-  if (role === 'admin') return <Navigate to="/admin/dashboard" replace />;
-  if (role === 'recruiter') return <Navigate to="/recruiter/dashboard" replace />;
+  if (isAuthenticated && role === 'admin') return <Navigate to="/admin/dashboard" replace />;
+  if (isAuthenticated && role === 'recruiter') return <Navigate to="/recruiter/dashboard" replace />;
   return <Navigate to="/user/home" replace />;
+}
+
+function RequireUserAuth({ children }: { children: React.ReactElement }) {
+  const { isAuthenticated } = useAuth();
+  if (!isAuthenticated) return <Navigate to="/login" replace />;
+  return children;
 }
 const RegisterRecruiterPage = lazy(() => import('../pages/auth/RegisterRecruiterPage').then(m => ({ default: m.RegisterRecruiterPage })));
 const RegisterUserPage = lazy(() => import('../pages/auth/RegisterUserPage').then(m => ({ default: m.RegisterUserPage })));
@@ -66,10 +71,10 @@ export const AppRoutes: React.FC = () => {
           <Route index element={<Navigate to="/user/home" replace />} />
           <Route path="home" element={<UserHomePage />} />
           <Route path="jobs" element={<div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8"><JobDiscovery /></div>} />
-          <Route path="cvs" element={<div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8"><CVManagement /></div>} />
-          <Route path="matching" element={<div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8"><JobMatchingCenter /></div>} />
-          <Route path="applications" element={<div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8"><CandidateApplications /></div>} />
-          <Route path="profile" element={<div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8"><CandidateProfilePage /></div>} />
+          <Route path="cvs" element={<RequireUserAuth><div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8"><CVManagement /></div></RequireUserAuth>} />
+          <Route path="matching" element={<RequireUserAuth><div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8"><JobMatchingCenter /></div></RequireUserAuth>} />
+          <Route path="applications" element={<RequireUserAuth><div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8"><CandidateApplications /></div></RequireUserAuth>} />
+          <Route path="profile" element={<RequireUserAuth><div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8"><CandidateProfilePage /></div></RequireUserAuth>} />
         </Route>
 
         {/* Redirect legacy /candidate/* routes to unified /user/* portal */}
