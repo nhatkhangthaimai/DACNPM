@@ -16,7 +16,6 @@ import {
   AlertCircle,
   CheckCircle2,
   ArrowRight,
-  RefreshCw,
 } from 'lucide-react';
 
 export const LinkQueryToolPage: React.FC = () => {
@@ -24,7 +23,6 @@ export const LinkQueryToolPage: React.FC = () => {
   const { invalidateJobs } = useInvalidateQueries();
   const [urlInput, setUrlInput] = useState('');
   const [isQuerying, setIsQuerying] = useState(false);
-  const [isSyncingAll, setIsSyncingAll] = useState(false);
   const [isPublishing, setIsPublishing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -48,21 +46,6 @@ export const LinkQueryToolPage: React.FC = () => {
       );
     } finally {
       setIsQuerying(false);
-    }
-  };
-
-  const handleSyncRealJobs = async () => {
-    setErrorMsg(null);
-    setSuccessMsg(null);
-    setIsSyncingAll(true);
-    try {
-      const res = await apiService.syncRealJobsFromWeb();
-      invalidateJobs();
-      setSuccessMsg(res.message || 'Đã xóa toàn bộ JD mẫu và đồng bộ JD thực tế đa ngành nghề!');
-    } catch (err: any) {
-      setErrorMsg(err?.response?.data?.detail || err?.message || 'Không thể đồng bộ JD thực tế từ web.');
-    } finally {
-      setIsSyncingAll(false);
     }
   };
 
@@ -138,23 +121,6 @@ export const LinkQueryToolPage: React.FC = () => {
             Hỗ trợ đọc thẻ HTML, OpenGraph, Schema.org JobPosting và bóc tách nội dung tự động bằng Gemini AI.
           </p>
         </form>
-
-        <div className="pt-4 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="text-xs text-signal-slate">
-            <span className="font-semibold text-signal-navy">Đồng bộ hàng loạt đa ngành nghề:</span>{' '}
-            Tự động xóa các JD mẫu và lấy tin tuyển dụng thực tế từ trang tuyển dụng công khai (TuyenDung43, Arbeitnow...).
-          </div>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            isLoading={isSyncingAll}
-            onClick={handleSyncRealJobs}
-            icon={<RefreshCw className="w-4 h-4 text-signal-navy" />}
-          >
-            {isSyncingAll ? 'Đang lấy JD thật...' : 'Xóa JD mẫu & Lấy JD thật đa ngành'}
-          </Button>
-        </div>
 
         {errorMsg && (
           <div className="p-3.5 rounded-2xl bg-signal-coral/10 border border-signal-coral/30 text-xs text-signal-coral flex items-center gap-2.5">
