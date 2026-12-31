@@ -1,5 +1,5 @@
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
@@ -214,7 +214,7 @@ async def get_recommended_jobs_for_cv(
         if prof:
             cv_res = await db.execute(
                 select(CV)
-                .where(CV.candidate_profile_id == prof.id, CV.extraction_status == "completed")
+                .where(CV.candidate_id == prof.id, CV.extraction_status == "completed")
                 .order_by(CV.is_primary.desc(), CV.created_at.desc())
                 .limit(1)
             )
@@ -271,3 +271,28 @@ async def get_recommended_jobs_for_cv(
 
     scored_items.sort(key=lambda x: x["overall_score"], reverse=True)
     return scored_items[:limit]
+
+
+@router.post("/mock-interview/evaluate")
+async def evaluate_mock_interview(
+    payload: dict = Body(...),
+    db: AsyncSession = Depends(get_db),
+):
+    """AI Mock Interview: evaluate candidate's answer with STAR-method scoring & sample answer."""
+    from app.ai.copilot import evaluate_mock_interview_answer
+
+    job_title = str(payload.get("job_title") or "Vị trí ứng tuyển").strip()
+    question = str(payload.get("question") or "").strip()
+    answer = str(payload.get("answer") or "").strip()
+    cv_id = payload.get("cv_id")
+
+    if not question or len(answer) < 5:
+        raise HTTPException(status_code=400, detail="Vui lòng nhập đầy đủ câu hỏi và câu trả lời.")
+
+    cv_skills = list(payload.get("cv_skills") or [])
+    if cv_id and not cv_skills:
+        cv = (await db.execute(select(CV).where(CV.id == cv_id))).scalars().first()
+        if cv and isinstance(cv.parsed_data, dict):
+            cv_skills = cv.parsed_data.get("hard_skills") or []
+
+    return await evaluate_mock_interview_answer(job_title, question, answer, cv_skills)

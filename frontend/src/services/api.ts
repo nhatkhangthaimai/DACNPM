@@ -209,13 +209,13 @@ export function mapServerJob(raw: any): Job {
     requiredSkills: Array.isArray(raw.required_skills)
       ? raw.required_skills
       : Array.isArray(raw.requiredSkills)
-      ? raw.requiredSkills
-      : [],
+        ? raw.requiredSkills
+        : [],
     preferredSkills: Array.isArray(raw.preferred_skills)
       ? raw.preferred_skills
       : Array.isArray(raw.preferredSkills)
-      ? raw.preferredSkills
-      : [],
+        ? raw.preferredSkills
+        : [],
     createdAt: raw.created_at || raw.createdAt || new Date().toISOString(),
   };
 }
@@ -230,18 +230,18 @@ export function mapMatchBreakdown(raw: any): MatchScoreBreakdown {
     matchedSkills: Array.isArray(d.matchedSkills)
       ? d.matchedSkills
       : Array.isArray(d.matched_skills)
-      ? d.matched_skills
-      : [],
+        ? d.matched_skills
+        : [],
     missingRequiredSkills: Array.isArray(d.missingRequiredSkills)
       ? d.missingRequiredSkills
       : Array.isArray(d.missing_required_skills)
-      ? d.missing_required_skills
-      : [],
+        ? d.missing_required_skills
+        : [],
     missingPreferredSkills: Array.isArray(d.missingPreferredSkills)
       ? d.missingPreferredSkills
       : Array.isArray(d.missing_preferred_skills)
-      ? d.missing_preferred_skills
-      : [],
+        ? d.missing_preferred_skills
+        : [],
     aiExplanation: d.aiExplanation || d.ai_explanation || '',
     recommendations: Array.isArray(d.recommendations) ? d.recommendations : [],
   };
@@ -287,31 +287,31 @@ export function mapServerCV(raw: any): CV {
     parsedData:
       parsed && !parsed.error
         ? {
-            fullName: parsed.full_name || parsed.fullName || '',
-            email: parsed.email || '',
-            phone: parsed.phone || '',
-            address: parsed.address || '',
-            summary: parsed.summary || '',
-            yearsOfExperience: parsed.years_of_experience ?? parsed.yearsOfExperience ?? 0,
-            education: normalizeEdu(parsed.education || []),
-            experience: normalizeExp(parsed.experience || parsed.work_experience || []),
-            hardSkills: Array.isArray(parsed.hard_skills)
-              ? parsed.hard_skills
-              : Array.isArray(parsed.hardSkills)
+          fullName: parsed.full_name || parsed.fullName || '',
+          email: parsed.email || '',
+          phone: parsed.phone || '',
+          address: parsed.address || '',
+          summary: parsed.summary || '',
+          yearsOfExperience: parsed.years_of_experience ?? parsed.yearsOfExperience ?? 0,
+          education: normalizeEdu(parsed.education || []),
+          experience: normalizeExp(parsed.experience || parsed.work_experience || []),
+          hardSkills: Array.isArray(parsed.hard_skills)
+            ? parsed.hard_skills
+            : Array.isArray(parsed.hardSkills)
               ? parsed.hardSkills
               : [],
-            softSkills: Array.isArray(parsed.soft_skills)
-              ? parsed.soft_skills
-              : Array.isArray(parsed.softSkills)
+          softSkills: Array.isArray(parsed.soft_skills)
+            ? parsed.soft_skills
+            : Array.isArray(parsed.softSkills)
               ? parsed.softSkills
               : [],
-            projects: parsed.projects || [],
-            certifications: parsed.certifications || [],
-            languages: parsed.languages || [],
-            missingFields: parsed.missing_fields || parsed.missingFields || [],
-          }
+          projects: parsed.projects || [],
+          certifications: parsed.certifications || [],
+          languages: parsed.languages || [],
+          missingFields: parsed.missing_fields || parsed.missingFields || [],
+        }
         : isFailed
-        ? {
+          ? {
             fullName: 'Lỗi trích xuất',
             email: '',
             phone: '',
@@ -327,7 +327,7 @@ export function mapServerCV(raw: any): CV {
             languages: [],
             missingFields: [raw.extraction_error || raw.extractionError || 'Lỗi trích xuất'],
           }
-        : undefined,
+          : undefined,
     createdAt: raw.created_at || raw.createdAt || new Date().toISOString(),
   };
 }
@@ -1012,11 +1012,11 @@ export const apiService = {
   },
 
   async markNotificationRead(notifId: string): Promise<void> {
-    await apiClient.put(`/notifications/${notifId}/read`).catch(() => {});
+    await apiClient.put(`/notifications/${notifId}/read`).catch(() => { });
   },
 
   async markAllNotificationsRead(): Promise<void> {
-    await apiClient.put('/notifications/read-all').catch(() => {});
+    await apiClient.put('/notifications/read-all').catch(() => { });
   },
 
   // ================= ADMIN PORTAL =================
@@ -1237,15 +1237,15 @@ export const apiService = {
     const res = await apiClient.get(`/companies/${companyId}/reviews`);
     return Array.isArray(res.data)
       ? res.data.map((r: any) => ({
-          id: r.id,
-          companyId: r.company_id,
-          reviewerName: r.reviewer_name,
-          rating: r.rating,
-          title: r.title,
-          pros: r.pros,
-          cons: r.cons,
-          createdAt: r.created_at,
-        }))
+        id: r.id,
+        companyId: r.company_id,
+        reviewerName: r.reviewer_name,
+        rating: r.rating,
+        title: r.title,
+        pros: r.pros,
+        cons: r.cons,
+        createdAt: r.created_at,
+      }))
       : [];
   },
 
@@ -1291,6 +1291,124 @@ export const apiService = {
     } catch {
       return [];
     }
+  },
+
+  async evaluateMockInterview(payload: {
+    jobTitle: string;
+    question: string;
+    answer: string;
+    cvId?: string;
+    cvSkills?: string[];
+  }): Promise<{
+    score: number;
+    strengths: string[];
+    improvements: string[];
+    sampleBetterAnswer: string;
+    modelVersion: string;
+  }> {
+    const res = await apiClient.post('/matching/mock-interview/evaluate', {
+      job_title: payload.jobTitle,
+      question: payload.question,
+      answer: payload.answer,
+      cv_id: payload.cvId,
+      cv_skills: payload.cvSkills || [],
+    });
+    return {
+      score: res.data.score ?? 0,
+      strengths: res.data.strengths || [],
+      improvements: res.data.improvements || [],
+      sampleBetterAnswer: res.data.sample_better_answer || '',
+      modelVersion: res.data.model_version || 'ai',
+    };
+  },
+
+  async createJobAlert(payload: { keywords: string; location?: string; email?: string }): Promise<{ message: string }> {
+    const res = await apiClient.post('/jobs/alerts', payload);
+    return res.data;
+  },
+
+  async searchTalentPool(q?: string): Promise<
+    Array<{
+      cvId: string;
+      candidateName: string;
+      title: string;
+      location: string;
+      yearsOfExperience: number;
+      hardSkills: string[];
+      summary: string;
+    }>
+  > {
+    const res = await apiClient.get('/cvs/talent-pool', { params: q ? { q } : {} });
+    return Array.isArray(res.data)
+      ? res.data.map((r: any) => ({
+          cvId: r.cv_id,
+          candidateName: r.candidate_name,
+          title: r.title,
+          location: r.location,
+          yearsOfExperience: r.years_of_experience ?? 0,
+          hardSkills: r.hard_skills || [],
+          summary: r.summary || '',
+        }))
+      : [];
+  },
+
+  async createCvFromBuilder(payload: {
+    fullName: string;
+    title: string;
+    email?: string;
+    phone?: string;
+    address?: string;
+    summary: string;
+    yearsOfExperience: number;
+    hardSkills: string[];
+    experienceText: string;
+    educationText: string;
+  }): Promise<CV> {
+    const res = await apiClient.post('/cvs/builder', {
+      full_name: payload.fullName,
+      title: payload.title,
+      email: payload.email,
+      phone: payload.phone,
+      address: payload.address,
+      summary: payload.summary,
+      years_of_experience: payload.yearsOfExperience,
+      hard_skills: payload.hardSkills,
+      experience_text: payload.experienceText,
+      education_text: payload.educationText,
+    });
+    return mapServerCV(res.data);
+  },
+
+  async getApplicationMessages(appId: string): Promise<
+    Array<{ id: string; senderName: string; senderRole: string; content: string; createdAt: string }>
+  > {
+    const res = await apiClient.get(`/applications/${appId}/messages`);
+    return Array.isArray(res.data)
+      ? res.data.map((m: any) => ({
+          id: m.id,
+          senderName: m.sender_name,
+          senderRole: m.sender_role,
+          content: m.content,
+          createdAt: m.created_at,
+        }))
+      : [];
+  },
+
+  async sendApplicationMessage(appId: string, content: string): Promise<{
+    id: string;
+    senderName: string;
+    senderRole: string;
+    content: string;
+    createdAt: string;
+  }> {
+    const res = await apiClient.post(`/applications/${appId}/messages`, { content });
+    return {
+      id: res.data.id,
+      senderName: res.data.sender_name,
+      senderRole: res.data.sender_role,
+      content: res.data.content,
+      createdAt: res.data.created_at,
+    };
   },
 
   // ================= AI COPILOT (CV REVIEW, JD DRAFT, INTERVIEW GUIDE) =================

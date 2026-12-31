@@ -28,6 +28,43 @@ export const CVManagement: React.FC = () => {
   const [selectedCVForReview, setSelectedCVForReview] = useState<CV | null>(null);
   const [cvToDelete, setCvToDelete] = useState<CV | null>(null);
   const [isEditingData, setIsEditingData] = useState(false);
+
+  // Online CV Builder Modal
+  const [showBuilder, setShowBuilder] = useState(false);
+  const [bFullName, setBFullName] = useState(user?.fullName || '');
+  const [bTitle, setBTitle] = useState('');
+  const [bEmail, setBEmail] = useState(user?.email || '');
+  const [bPhone, setBPhone] = useState('');
+  const [bSummary, setBSummary] = useState('');
+  const [bYears, setBYears] = useState('1');
+  const [bSkills, setBSkills] = useState('');
+  const [bExp, setBExp] = useState('');
+  const [bEdu, setBEdu] = useState('');
+  const [isSavingBuilder, setIsSavingBuilder] = useState(false);
+
+  const handleSaveBuilder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!bFullName.trim() || !bTitle.trim()) return;
+    setIsSavingBuilder(true);
+    try {
+      const created = await apiService.createCvFromBuilder({
+        fullName: bFullName.trim(),
+        title: bTitle.trim(),
+        email: bEmail.trim(),
+        phone: bPhone.trim(),
+        summary: bSummary.trim(),
+        yearsOfExperience: Number(bYears) || 0,
+        hardSkills: bSkills.split(',').map((s) => s.trim()).filter(Boolean),
+        experienceText: bExp.trim(),
+        educationText: bEdu.trim(),
+      });
+      setCvs((prev) => [created, ...prev.map((c) => ({ ...c, isPrimary: false }))]);
+      if (user?.id) invalidateCVs(user.id);
+      setShowBuilder(false);
+    } finally {
+      setIsSavingBuilder(false);
+    }
+  };
   const [isSavingEdit, setIsSavingEdit] = useState(false);
   const [saveSuccessMsg, setSaveSuccessMsg] = useState<string | null>(null);
   const [aiReviewResult, setAiReviewResult] = useState<CVAIReview | null>(null);
@@ -121,7 +158,7 @@ export const CVManagement: React.FC = () => {
 
   useEffect(() => {
     loadCVs();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
 
   const handleUpload = async (file: File) => {
@@ -187,6 +224,16 @@ export const CVManagement: React.FC = () => {
       <PageHeader
         title="Quản lý Hồ sơ & Phân tích CV bằng AI"
         subtitle="Hệ thống tự động đọc văn bản và sử dụng Gemini LLM để bóc tách thông tin có cấu trúc, phát hiện kỹ năng và phục vụ so khớp công việc."
+        actions={
+          <Button
+            variant="lime"
+            size="sm"
+            icon={<Edit3 className="w-4 h-4 text-signal-navy" />}
+            onClick={() => setShowBuilder(true)}
+          >
+            Tạo CV trực tuyến & Xuất PDF
+          </Button>
+        }
       />
 
       {/* Upload Zone */}
@@ -215,11 +262,10 @@ export const CVManagement: React.FC = () => {
           {cvs.map((cv) => (
             <div
               key={cv.id}
-              className={`p-6 rounded-2xl border transition-all duration-200 bg-white ${
-                cv.isPrimary
-                  ? 'border-signal-lime ring-1 ring-signal-lime shadow-sm'
-                  : 'border-slate-200 hover:border-slate-300'
-              } flex flex-col md:flex-row items-start md:items-center justify-between gap-6`}
+              className={`p-6 rounded-2xl border transition-all duration-200 bg-white ${cv.isPrimary
+                ? 'border-signal-lime ring-1 ring-signal-lime shadow-sm'
+                : 'border-slate-200 hover:border-slate-300'
+                } flex flex-col md:flex-row items-start md:items-center justify-between gap-6`}
             >
               <div className="flex items-start gap-4">
                 <div className="w-12 h-12 rounded-2xl bg-signal-offwhite text-signal-navy border border-slate-200 flex items-center justify-center shrink-0">
@@ -732,6 +778,102 @@ export const CVManagement: React.FC = () => {
             </div>
           </div>
         ) : null}
+      </Modal>
+
+      {/* Online CV Builder & PDF Print Modal */}
+      <Modal
+        isOpen={showBuilder}
+        onClose={() => !isSavingBuilder && setShowBuilder(false)}
+        title="Trình tạo CV trực tuyến chuẩn ATS"
+        subtitle="Điền thông tin để lưu thành CV chính thức trên hệ thống và xuất PDF bằng trình duyệt."
+        maxWidth="2xl"
+      >
+        <form onSubmit={handleSaveBuilder} className="space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <input
+              type="text"
+              required
+              value={bFullName}
+              onChange={(e) => setBFullName(e.target.value)}
+              placeholder="Họ và tên *"
+              className="px-3.5 py-2 text-xs bg-signal-offwhite border border-slate-200 rounded-xl focus:outline-none focus:border-signal-navy"
+            />
+            <input
+              type="text"
+              required
+              value={bTitle}
+              onChange={(e) => setBTitle(e.target.value)}
+              placeholder="Chức danh mục tiêu (VD: Kế toán tổng hợp) *"
+              className="px-3.5 py-2 text-xs bg-signal-offwhite border border-slate-200 rounded-xl focus:outline-none focus:border-signal-navy"
+            />
+            <input
+              type="email"
+              value={bEmail}
+              onChange={(e) => setBEmail(e.target.value)}
+              placeholder="Email liên hệ"
+              className="px-3.5 py-2 text-xs bg-signal-offwhite border border-slate-200 rounded-xl focus:outline-none focus:border-signal-navy"
+            />
+            <input
+              type="text"
+              value={bPhone}
+              onChange={(e) => setBPhone(e.target.value)}
+              placeholder="Số điện thoại"
+              className="px-3.5 py-2 text-xs bg-signal-offwhite border border-slate-200 rounded-xl focus:outline-none focus:border-signal-navy"
+            />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <input
+              type="number"
+              min="0"
+              step="0.5"
+              value={bYears}
+              onChange={(e) => setBYears(e.target.value)}
+              placeholder="Số năm kinh nghiệm"
+              className="px-3.5 py-2 text-xs bg-signal-offwhite border border-slate-200 rounded-xl focus:outline-none focus:border-signal-navy"
+            />
+            <input
+              type="text"
+              value={bSkills}
+              onChange={(e) => setBSkills(e.target.value)}
+              placeholder="Kỹ năng (cách nhau dấu phẩy: Excel, MISA, Thuế...)"
+              className="sm:col-span-2 px-3.5 py-2 text-xs bg-signal-offwhite border border-slate-200 rounded-xl focus:outline-none focus:border-signal-navy"
+            />
+          </div>
+          <textarea
+            rows={2}
+            value={bSummary}
+            onChange={(e) => setBSummary(e.target.value)}
+            placeholder="Tóm tắt mục tiêu nghề nghiệp..."
+            className="w-full px-3.5 py-2 text-xs bg-signal-offwhite border border-slate-200 rounded-xl focus:outline-none focus:border-signal-navy"
+          />
+          <textarea
+            rows={3}
+            value={bExp}
+            onChange={(e) => setBExp(e.target.value)}
+            placeholder="Kinh nghiệm làm việc / Dự án nổi bật..."
+            className="w-full px-3.5 py-2 text-xs bg-signal-offwhite border border-slate-200 rounded-xl focus:outline-none focus:border-signal-navy"
+          />
+          <input
+            type="text"
+            value={bEdu}
+            onChange={(e) => setBEdu(e.target.value)}
+            placeholder="Học vấn / Trường Đại học - Cao đẳng"
+            className="w-full px-3.5 py-2 text-xs bg-signal-offwhite border border-slate-200 rounded-xl focus:outline-none focus:border-signal-navy"
+          />
+          <div className="flex flex-wrap justify-between gap-2 pt-2">
+            <Button type="button" variant="outline" size="sm" onClick={() => window.print()}>
+              In / Lưu PDF
+            </Button>
+            <div className="flex gap-2">
+              <Button type="button" variant="outline" size="sm" onClick={() => setShowBuilder(false)}>
+                Đóng
+              </Button>
+              <Button type="submit" variant="lime" size="sm" isLoading={isSavingBuilder}>
+                Lưu CV vào hệ thống
+              </Button>
+            </div>
+          </div>
+        </form>
       </Modal>
     </div>
   );

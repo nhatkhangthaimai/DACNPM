@@ -291,3 +291,79 @@ async def generate_interview_guide_with_ai(
         "interview_questions": questions,
         "model_version": "heuristic_interview_copilot_v1",
     }
+
+
+async def evaluate_mock_interview_answer(
+    job_title: str,
+    question: str,
+    answer: str,
+    cv_skills: Optional[List[str]] = None,
+) -> Dict[str, Any]:
+    """AI Mock Interview Evaluator: scores candidate answer (0-100) with STAR feedback."""
+    clean_ans = (answer or "").strip()
+    words = clean_ans.split()
+    skills_list = cv_skills or []
+
+    # Deterministic STAR-method baseline
+    score = 45
+    strengths: List[str] = []
+    improvements: List[str] = []
+
+    if len(words) >= 35:
+        score += 20
+        strengths.append("Câu trả lời có độ dài hợp lý, diễn đạt mạch lạc có bối cảnh rõ ràng.")
+    else:
+        improvements.append("Nên mở rộng câu trả lời theo mô hình STAR (Tình huống - Nhiệm vụ - Hành động - Kết quả).")
+
+    matched_terms = [s for s in skills_list if s.lower() in clean_ans.lower()]
+    if matched_terms:
+        score += min(20, len(matched_terms) * 7)
+        strengths.append(f"Đã lồng ghép được từ khóa chuyên môn thực tế: {', '.join(matched_terms[:4])}.")
+    else:
+        improvements.append("Hãy nêu rõ công cụ, kỹ năng hoặc số liệu kết quả cụ thể bạn đã trực tiếp thực hiện.")
+
+    if any(ch.isdigit() for ch in clean_ans):
+        score += 10
+        strengths.append("Có dẫn chứng số liệu định lượng giúp tăng độ thuyết phục.")
+    else:
+        improvements.append("Bổ sung con số đo lường kết quả (ví dụ: giảm 30% thời gian, tăng 15% doanh số).")
+
+    score = min(98, max(20, score))
+    sample_answer = (
+        f"Trong vai trò liên quan đến {job_title}, tôi từng đối mặt với một bài toán cụ thể [Situation/Task]. "
+        f"Tôi đã trực tiếp áp dụng {', '.join(skills_list[:2]) or 'quy trình chuẩn'} để giải quyết [Action], "
+        f"giúp cải thiện hiệu suất khoảng 20–30% trong vòng 2 tháng [Result]."
+    )
+
+    if _has_gemini():
+        prompt = f"""
+        Bạn là Giám khảo Phỏng vấn AI (Mock Interview Coach) cho vị trí "{job_title}".
+        Câu hỏi: "{question}"
+        Câu trả lời của ứng viên: "{clean_ans[:2000]}"
+        Kỹ năng trên CV: {', '.join(skills_list[:8])}
+
+        Hãy chấm điểm và góp ý bằng tiếng Việt, trả về duy nhất JSON:
+        {{
+            "score": integer (0-100),
+            "strengths": [string] (2 điểm tốt),
+            "improvements": [string] (2-3 điểm cần cải thiện theo mô hình STAR),
+            "sample_better_answer": string (1 đoạn trả lời mẫu hay hơn, tự nhiên 3-4 câu)
+        }}
+        """
+        ai_res = await _call_gemini_json(prompt)
+        if ai_res:
+            return {
+                "score": int(ai_res.get("score") or score),
+                "strengths": (ai_res.get("strengths") or strengths)[:3],
+                "improvements": (ai_res.get("improvements") or improvements)[:3],
+                "sample_better_answer": ai_res.get("sample_better_answer") or sample_answer,
+                "model_version": f"gemini:{ai_res.get('_model_version', settings.GEMINI_MODEL)}",
+            }
+
+    return {
+        "score": score,
+        "strengths": strengths or ["Đã hoàn thành câu trả lời đúng trọng tâm câu hỏi."],
+        "improvements": improvements or ["Có thể nhấn mạnh thêm kết quả định lượng cuối cùng."],
+        "sample_better_answer": sample_answer,
+        "model_version": "heuristic_star_evaluator_v1",
+    }

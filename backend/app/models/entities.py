@@ -394,3 +394,28 @@ class CompanyReview(Base):
     cons = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), default=utc_now)
 
+
+class ApplicationMessage(Base):
+    __tablename__ = "application_messages"
+
+    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    application_id = Column(String(36), ForeignKey("applications.id", ondelete="CASCADE"), nullable=False, index=True)
+    sender_id = Column(String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    sender_name = Column(String(120), nullable=False)
+    sender_role = Column(String(30), nullable=False)  # recruiter | user | candidate | admin
+    content = Column(Text, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utc_now)
+
+
+class JobAlert(Base):
+    __tablename__ = "job_alerts"
+
+    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    user_id = Column(String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    email = Column(String(255), nullable=False)
+    keywords = Column(String(255), nullable=False)
+    location = Column(String(120), default="all")
+    min_match_score = Column(Integer, default=75)
+    is_active = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utc_now)
+

@@ -8,7 +8,7 @@ import { StatusBadge } from '../../components/ui/SkillBadge';
 import { Button } from '../../components/ui/Button';
 import { Modal } from '../../components/ui/Modal';
 import { SkillGapPanel } from '../../components/ui/SkillGapPanel';
-import { Sparkles, Users, FileText, ExternalLink, Mail, Phone, MapPin, Briefcase, GraduationCap, Award, Globe, Calendar } from 'lucide-react';
+import { Sparkles, Users, FileText, ExternalLink, Mail, Phone, MapPin, Briefcase, GraduationCap, Award, Globe, Calendar, MessageSquare, Search } from 'lucide-react';
 
 export const CandidateRanking: React.FC = () => {
   const { user } = useAuth();
@@ -35,6 +35,48 @@ export const CandidateRanking: React.FC = () => {
   const [interviewLocation, setInterviewLocation] = useState('');
   const [interviewNote, setInterviewNote] = useState('');
   const [isScheduling, setIsScheduling] = useState(false);
+
+  // Direct Chat Modal + Talent Pool Search Modal
+  const [chatApp, setChatApp] = useState<Application | null>(null);
+  const [chatMessages, setChatMessages] = useState<Array<{ id: string; senderName: string; senderRole: string; content: string; createdAt: string }>>([]);
+  const [chatInput, setChatInput] = useState('');
+  const [isSendingChat, setIsSendingChat] = useState(false);
+
+  const [showTalentPool, setShowTalentPool] = useState(false);
+  const [talentQuery, setTalentQuery] = useState('');
+  const [talentResults, setTalentResults] = useState<Array<{ cvId: string; candidateName: string; title: string; location: string; yearsOfExperience: number; hardSkills: string[]; summary: string }>>([]);
+  const [isSearchingTalent, setIsSearchingTalent] = useState(false);
+
+  const handleOpenChat = async (app: Application) => {
+    setChatApp(app);
+    setChatInput('');
+    const msgs = await apiService.getApplicationMessages(app.id).catch(() => []);
+    setChatMessages(msgs);
+  };
+
+  const handleSendChat = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!chatApp || !chatInput.trim()) return;
+    setIsSendingChat(true);
+    try {
+      const sent = await apiService.sendApplicationMessage(chatApp.id, chatInput.trim());
+      setChatMessages((prev) => [...prev, sent]);
+      setChatInput('');
+    } finally {
+      setIsSendingChat(false);
+    }
+  };
+
+  const handleSearchTalentPool = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    setIsSearchingTalent(true);
+    try {
+      const res = await apiService.searchTalentPool(talentQuery.trim() || undefined);
+      setTalentResults(res);
+    } finally {
+      setIsSearchingTalent(false);
+    }
+  };
 
   const handleSubmitSchedule = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -133,6 +175,19 @@ export const CandidateRanking: React.FC = () => {
         title="Bảng Xếp hạng Ứng viên Thông minh (AI Candidate Ranking)"
         subtitle="Hệ thống tự động chấm điểm và xếp hạng ứng viên dựa trên độ khớp kỹ năng thực tế và mô hình ngữ nghĩa Gemini."
         badge="Live AI Scoring"
+        actions={
+          <Button
+            variant="primary"
+            size="sm"
+            icon={<Search className="w-4 h-4 text-signal-lime" />}
+            onClick={() => {
+              setShowTalentPool(true);
+              handleSearchTalentPool();
+            }}
+          >
+            Tìm ứng viên (Talent Pool)
+          </Button>
+        }
       />
 
       {/* Filter by Job & Sort */}
@@ -256,6 +311,15 @@ export const CandidateRanking: React.FC = () => {
                 }}
               >
                 {app.interviewTime ? 'Đổi lịch PV' : 'Đặt lịch PV'}
+              </Button>
+
+              <Button
+                variant="outline"
+                size="sm"
+                icon={<MessageSquare className="w-3.5 h-3.5 text-signal-navy" />}
+                onClick={() => handleOpenChat(app)}
+              >
+                Nhắn tin
               </Button>
 
               <select
@@ -640,22 +704,20 @@ export const CandidateRanking: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setInterviewMode('online')}
-                className={`py-2 rounded-xl text-xs font-semibold border ${
-                  interviewMode === 'online'
-                    ? 'bg-signal-navy text-white border-signal-navy'
-                    : 'bg-white text-signal-slate border-slate-200'
-                }`}
+                className={`py-2 rounded-xl text-xs font-semibold border ${interviewMode === 'online'
+                  ? 'bg-signal-navy text-white border-signal-navy'
+                  : 'bg-white text-signal-slate border-slate-200'
+                  }`}
               >
                 Trực tuyến (Online)
               </button>
               <button
                 type="button"
                 onClick={() => setInterviewMode('offline')}
-                className={`py-2 rounded-xl text-xs font-semibold border ${
-                  interviewMode === 'offline'
-                    ? 'bg-signal-navy text-white border-signal-navy'
-                    : 'bg-white text-signal-slate border-slate-200'
-                }`}
+                className={`py-2 rounded-xl text-xs font-semibold border ${interviewMode === 'offline'
+                  ? 'bg-signal-navy text-white border-signal-navy'
+                  : 'bg-white text-signal-slate border-slate-200'
+                  }`}
               >
                 Trực tiếp (Offline)
               </button>
@@ -698,6 +760,100 @@ export const CandidateRanking: React.FC = () => {
             </Button>
           </div>
         </form>
+      </Modal>
+
+      {/* Direct Chat Modal */}
+      <Modal
+        isOpen={!!chatApp}
+        onClose={() => setChatApp(null)}
+        title={`Trao đổi với: ${chatApp?.candidateName || ''}`}
+        subtitle={`Vị trí: ${chatApp?.jobTitle || ''}`}
+        maxWidth="md"
+      >
+        <div className="space-y-4">
+          <div className="space-y-2 max-h-64 overflow-y-auto p-3 rounded-2xl bg-signal-offwhite border border-slate-200">
+            {chatMessages.length === 0 ? (
+              <p className="text-xs text-slate-400 text-center py-6">Chưa có tin nhắn nào.</p>
+            ) : (
+              chatMessages.map((m) => (
+                <div
+                  key={m.id}
+                  className={`p-3 rounded-xl text-xs ${
+                    m.senderRole === 'recruiter' || m.senderRole === 'admin'
+                      ? 'bg-signal-navy text-white ml-6'
+                      : 'bg-white border border-slate-200 mr-6'
+                  }`}
+                >
+                  <div className="font-semibold opacity-80">{m.senderName}</div>
+                  <p className="mt-0.5">{m.content}</p>
+                </div>
+              ))
+            )}
+          </div>
+          <form onSubmit={handleSendChat} className="flex gap-2">
+            <input
+              type="text"
+              value={chatInput}
+              onChange={(e) => setChatInput(e.target.value)}
+              placeholder="Nhập tin nhắn gửi ứng viên..."
+              className="flex-1 px-3.5 py-2 text-xs bg-signal-offwhite border border-slate-200 rounded-xl focus:outline-none focus:border-signal-navy"
+            />
+            <Button type="submit" variant="lime" size="sm" isLoading={isSendingChat}>
+              Gửi
+            </Button>
+          </form>
+        </div>
+      </Modal>
+
+      {/* Talent Pool Search Modal */}
+      <Modal
+        isOpen={showTalentPool}
+        onClose={() => setShowTalentPool(false)}
+        title="Tìm kiếm Ứng viên chủ động (Talent Pool)"
+        subtitle="Tra cứu nhanh các hồ sơ CV đã phân tích hoàn tất trên hệ thống theo kỹ năng hoặc chức danh."
+        maxWidth="2xl"
+      >
+        <div className="space-y-4">
+          <form onSubmit={handleSearchTalentPool} className="flex gap-2">
+            <input
+              type="text"
+              value={talentQuery}
+              onChange={(e) => setTalentQuery(e.target.value)}
+              placeholder="Nhập kỹ năng, chức danh (VD: Kế toán, ReactJS, Python, Marketing...)"
+              className="flex-1 px-3.5 py-2 text-sm bg-signal-offwhite border border-slate-200 rounded-xl focus:outline-none focus:border-signal-navy"
+            />
+            <Button type="submit" variant="primary" size="sm" isLoading={isSearchingTalent}>
+              Tìm kiếm
+            </Button>
+          </form>
+
+          <div className="space-y-3 max-h-96 overflow-y-auto">
+            {talentResults.length === 0 ? (
+              <p className="text-xs text-signal-slate text-center py-6">
+                Không tìm thấy ứng viên phù hợp từ khóa.
+              </p>
+            ) : (
+              talentResults.map((cand) => (
+                <div key={cand.cvId} className="p-4 rounded-2xl bg-signal-offwhite border border-slate-200 space-y-2">
+                  <div>
+                    <div className="font-heading font-bold text-sm text-signal-navy">{cand.candidateName}</div>
+                    <div className="text-xs text-signal-slate">
+                      {cand.title} · {cand.location} · {cand.yearsOfExperience} năm kinh nghiệm
+                    </div>
+                  </div>
+                  {cand.summary && <p className="text-xs text-slate-600 line-clamp-2">{cand.summary}</p>}
+                  <div className="flex flex-wrap gap-1.5">
+                    {cand.hardSkills.slice(0, 6).map((sk) => (
+                      <span key={sk} className="px-2 py-0.5 rounded-full text-[11px] bg-white border border-slate-200 text-signal-navy">
+                        {sk}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
       </Modal>
     </div>
   );

@@ -89,6 +89,33 @@ export const UserHomePage: React.FC = () => {
   const [recommendedJobs, setRecommendedJobs] = useState<
     Array<{ job: Job; overallScore: number; matchedSkills: string[]; aiExplanation: string }>
   >([]);
+  const [alertKeywords, setAlertKeywords] = useState('');
+  const [alertMsg, setAlertMsg] = useState<string | null>(null);
+  const [isSubscribingAlert, setIsSubscribingAlert] = useState(false);
+
+  const handleSubscribeAlert = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isAuthenticated) {
+      navigate('/login');
+      return;
+    }
+    if (!alertKeywords.trim()) return;
+    setIsSubscribingAlert(true);
+    setAlertMsg(null);
+    try {
+      const res = await apiService.createJobAlert({
+        keywords: alertKeywords.trim(),
+        location: locationFilter,
+        email: user?.email,
+      });
+      setAlertMsg(res.message);
+      setAlertKeywords('');
+    } catch {
+      setAlertMsg('Không thể đăng ký thông báo lúc này.');
+    } finally {
+      setIsSubscribingAlert(false);
+    }
+  };
 
   // 1-Click Apply Modal
   const [showApplyModal, setShowApplyModal] = useState(false);
@@ -704,6 +731,32 @@ export const UserHomePage: React.FC = () => {
               )}
             </div>
           )}
+        </section>
+
+        {/* Job Alert Subscription Strip */}
+        <section className="bg-signal-navy text-white rounded-3xl p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <h3 className="font-heading font-bold text-lg text-signal-lime">
+              Nhận thông báo việc làm phù hợp (Job Alert)
+            </h3>
+            <p className="text-xs text-slate-300">
+              Nhập ngành nghề hoặc kỹ năng bạn quan tâm để nhận thông báo ngay khi có tin tuyển dụng mới.
+            </p>
+            {alertMsg && <p className="text-xs font-semibold text-signal-lime pt-1">{alertMsg}</p>}
+          </div>
+          <form onSubmit={handleSubscribeAlert} className="flex flex-col sm:flex-row gap-2 w-full lg:w-auto">
+            <input
+              type="text"
+              required
+              value={alertKeywords}
+              onChange={(e) => setAlertKeywords(e.target.value)}
+              placeholder="VD: Kế toán tổng hợp, ReactJS, Marketing..."
+              className="px-4 py-2.5 text-xs bg-white text-signal-navy rounded-xl min-w-[260px] focus:outline-none"
+            />
+            <Button type="submit" variant="lime" size="sm" isLoading={isSubscribingAlert}>
+              Đăng ký nhận tin
+            </Button>
+          </form>
         </section>
       </div>
 

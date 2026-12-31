@@ -15,6 +15,31 @@ export const CandidateApplications: React.FC = () => {
   const [applications, setApplications] = useState<Application[]>([]);
   const [selectedApp, setSelectedApp] = useState<Application | null>(null);
   const [appToWithdraw, setAppToWithdraw] = useState<Application | null>(null);
+  const [messages, setMessages] = useState<Array<{ id: string; senderName: string; senderRole: string; content: string; createdAt: string }>>([]);
+  const [msgInput, setMsgInput] = useState('');
+  const [isSendingMsg, setIsSendingMsg] = useState(false);
+
+  useEffect(() => {
+    if (selectedApp) {
+      apiService.getApplicationMessages(selectedApp.id).then(setMessages).catch(() => setMessages([]));
+    } else {
+      setMessages([]);
+      setMsgInput('');
+    }
+  }, [selectedApp?.id]);
+
+  const handleSendMessage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedApp || !msgInput.trim()) return;
+    setIsSendingMsg(true);
+    try {
+      const sent = await apiService.sendApplicationMessage(selectedApp.id, msgInput.trim());
+      setMessages((prev) => [...prev, sent]);
+      setMsgInput('');
+    } finally {
+      setIsSendingMsg(false);
+    }
+  };
 
   const loadApplications = () => {
     apiService.getApplications('candidate').then(setApplications);
@@ -179,6 +204,44 @@ export const CandidateApplications: React.FC = () => {
                 <p className="text-amber-800">{selectedApp.internalNotes}</p>
               </div>
             )}
+
+            {/* Direct HR <-> Candidate Chat */}
+            <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+              <div className="text-xs font-bold uppercase text-signal-slate">
+                Trao đổi trực tiếp với Nhà tuyển dụng
+              </div>
+              <div className="space-y-2 max-h-40 overflow-y-auto">
+                {messages.length === 0 ? (
+                  <p className="text-xs text-slate-400">Chưa có tin nhắn nào. Hãy gửi câu hỏi cho HR nếu cần.</p>
+                ) : (
+                  messages.map((m) => (
+                    <div
+                      key={m.id}
+                      className={`p-2.5 rounded-xl text-xs ${
+                        m.senderRole === 'recruiter' || m.senderRole === 'admin'
+                          ? 'bg-white border border-slate-200'
+                          : 'bg-signal-lime/25 border border-signal-lime/50'
+                      }`}
+                    >
+                      <div className="font-semibold text-signal-navy">{m.senderName}</div>
+                      <p className="text-slate-700 mt-0.5">{m.content}</p>
+                    </div>
+                  ))
+                )}
+              </div>
+              <form onSubmit={handleSendMessage} className="flex gap-2">
+                <input
+                  type="text"
+                  value={msgInput}
+                  onChange={(e) => setMsgInput(e.target.value)}
+                  placeholder="Nhập tin nhắn gửi Nhà tuyển dụng..."
+                  className="flex-1 px-3 py-2 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-signal-navy"
+                />
+                <Button type="submit" variant="lime" size="sm" isLoading={isSendingMsg}>
+                  Gửi
+                </Button>
+              </form>
+            </div>
 
             <div className="pt-4 border-t border-slate-100 flex justify-end">
               <Button variant="primary" onClick={() => setSelectedApp(null)}>

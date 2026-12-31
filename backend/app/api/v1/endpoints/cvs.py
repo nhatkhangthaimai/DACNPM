@@ -207,6 +207,118 @@ async def upload_and_process_cv(
         await db.refresh(cv)
         return _to_cv_response(cv)
 
+
+
+@router.get("/talent-pool")
+async def search_talent_pool(
+    q: Optional[str] = None,
+    limit: int = Query(24, ge=1, le=60),
+    db: AsyncSession = Depends(get_db),
+    auth_payload: Optional[dict] = Depends(get_current_user_payload),
+):
+    """Recruiter Talent Pool Search: proactively discover completed candidate CVs by skills/title."""
+    if auth_payload and auth_payload.get("role") not in ("recruiter", "admin"):
+        raise HTTPException(status_code=403, detail="Chỉ Nhà tuyển dụng mới có quyền tìm kiếm ứng viên.")
+
+    res = await db.execute(
+        select(CV)
+        .options(selectinload(CV.candidate_profile))
+        .where(CV.extraction_status == "completed")
+        .order_by(CV.created_at.desc())
+        .limit(120)
+    )
+    cvs = res.scalars().all()
+    q_low = (q or "").strip().lower()
+
+    results = []
+    for cv in cvs:
+        parsed = cv.parsed_data if isinstance(cv.parsed_data, dict) else {}
+        name = parsed.get("full_name") or "Ứng viên HireSense"
+        skills = parsed.get("hard_skills") or []
+        summary = parsed.get("summary") or ""
+        title = (cv.candidate_profile.title if cv.candidate_profile else None) or parsed.get("title") or "Ứng viên"
+        location = (cv.candidate_profile.location if cv.candidate_profile else None) or parsed.get("address") or "Việt Nam"
+        hay = f"{name} {title} {summary} {' '.join(skills)} {location}".lower()
+        if q_low and q_low not in hay:
+            continue
+        results.append(
+            {
+                "cv_id": cv.id,
+                "candidate_name": name,
+                "title": title,
+                "location": location,
+                "years_of_experience": parsed.get("years_of_experience") or (cv.candidate_profile.years_of_experience if cv.candidate_profile else 0),
+                "hard_skills": skills[:10],
+                "summary": summary[:280],
+                "created_at": cv.created_at,
+            }
+        )
+        if len(results) >= limit:
+            break
+    return results
+
+
+@router.post("/builder", response_model=CVResponse)
+async def create_cv_from_builder(
+    payload: Dict[str, Any] = Body(...),
+    db: AsyncSession = Depends(get_db),
+    auth_payload: Optional[dict] = Depends(get_current_user_payload),
+):
+    """Online CV Builder: save a structured ATS-ready CV directly without uploading a PDF/DOCX file."""
+    if not auth_payload or not auth_payload.get("sub"):
+        raise HTTPException(status_code=401, detail="Vui lòng đăng nhập để tạo CV trực tuyến.")
+
+    user_id = auth_payload["sub"]
+    prof_res = await db.execute(select(CandidateProfile).where(CandidateProfile.user_id == user_id))
+    profile = prof_res.scalars().first()
+    if not profile:
+        profile = CandidateProfile(user_id=user_id, title=str(payload.get("title") or "Ứng viên"))
+        db.add(profile)
+        await db.flush()
+
+    full_name = str(payload.get("full_name") or "Ứng viên").strip()
+    skills = [str(s).strip() for s in (payload.get("hard_skills") or []) if str(s).strip()]
+    summary = str(payload.get("summary") or "").strip()
+    experience_text = str(payload.get("experience_text") or "").strip()
+    education_text = str(payload.get("education_text") or "").strip()
+
+    parsed_data = {
+        "full_name": full_name,
+        "email": payload.get("email") or "",
+        "phone": payload.get("phone") or "",
+        "address": payload.get("address") or "",
+        "summary": summary,
+        "years_of_experience": float(payload.get("years_of_experience") or 1),
+        "hard_skills": skills,
+        "soft_skills": [str(s).strip() for s in (payload.get("soft_skills") or []) if str(s).strip()],
+        "experience": [{"company_name": "Kinh nghiệm tổng hợp", "job_title": str(payload.get("title") or "Chuyên viên"), "is_current": True, "description": experience_text}] if experience_text else [],
+        "education": [{"institution": education_text, "degree": "Đại học / Cao đẳng"}] if education_text else [],
+        "certifications": [],
+        "languages": [],
+        "missing_fields": [],
+    }
+    raw_text = f"{full_name}\n{summary}\nSkills: {', '.join(skills)}\n{experience_text}\n{education_text}"
+    emb_vec = generate_embedding(raw_text, fast=True)
+
+    cv_obj = CV(
+        candidate_id=profile.id,
+        file_name=f"CV_Builder_{re.sub(r'[^a-zA-Z0-9]+', '_', full_name)}.pdf",
+        file_url="#online-builder",
+        file_size=len(raw_text.encode("utf-8")),
+        mime_type="application/pdf",
+        raw_text=raw_text,
+        is_primary=True,
+        extraction_status="completed",
+        content_validated=True,
+        parsed_data=parsed_data,
+        embedding=emb_vec,
+    )
+    await db.execute(update(CV).where(CV.candidate_id == profile.id).values(is_primary=False))
+    db.add(cv_obj)
+    await db.commit()
+    await db.refresh(cv_obj)
+    return _to_cv_response(cv_obj)
+
     # Step 4: Structured extraction via Gemini / heuristic NLP
     try:
         extracted_json = await gemini_extract_structured_cv(raw_text)
@@ -264,6 +376,118 @@ async def upload_and_process_cv(
     return _to_cv_response(cv)
 
 
+
+@router.get("/talent-pool")
+async def search_talent_pool(
+    q: Optional[str] = None,
+    limit: int = Query(24, ge=1, le=60),
+    db: AsyncSession = Depends(get_db),
+    auth_payload: Optional[dict] = Depends(get_current_user_payload),
+):
+    """Recruiter Talent Pool Search: proactively discover completed candidate CVs by skills/title."""
+    if auth_payload and auth_payload.get("role") not in ("recruiter", "admin"):
+        raise HTTPException(status_code=403, detail="Chỉ Nhà tuyển dụng mới có quyền tìm kiếm ứng viên.")
+
+    res = await db.execute(
+        select(CV)
+        .options(selectinload(CV.candidate_profile))
+        .where(CV.extraction_status == "completed")
+        .order_by(CV.created_at.desc())
+        .limit(120)
+    )
+    cvs = res.scalars().all()
+    q_low = (q or "").strip().lower()
+
+    results = []
+    for cv in cvs:
+        parsed = cv.parsed_data if isinstance(cv.parsed_data, dict) else {}
+        name = parsed.get("full_name") or "Ứng viên HireSense"
+        skills = parsed.get("hard_skills") or []
+        summary = parsed.get("summary") or ""
+        title = (cv.candidate_profile.title if cv.candidate_profile else None) or parsed.get("title") or "Ứng viên"
+        location = (cv.candidate_profile.location if cv.candidate_profile else None) or parsed.get("address") or "Việt Nam"
+        hay = f"{name} {title} {summary} {' '.join(skills)} {location}".lower()
+        if q_low and q_low not in hay:
+            continue
+        results.append(
+            {
+                "cv_id": cv.id,
+                "candidate_name": name,
+                "title": title,
+                "location": location,
+                "years_of_experience": parsed.get("years_of_experience") or (cv.candidate_profile.years_of_experience if cv.candidate_profile else 0),
+                "hard_skills": skills[:10],
+                "summary": summary[:280],
+                "created_at": cv.created_at,
+            }
+        )
+        if len(results) >= limit:
+            break
+    return results
+
+
+@router.post("/builder", response_model=CVResponse)
+async def create_cv_from_builder(
+    payload: Dict[str, Any] = Body(...),
+    db: AsyncSession = Depends(get_db),
+    auth_payload: Optional[dict] = Depends(get_current_user_payload),
+):
+    """Online CV Builder: save a structured ATS-ready CV directly without uploading a PDF/DOCX file."""
+    if not auth_payload or not auth_payload.get("sub"):
+        raise HTTPException(status_code=401, detail="Vui lòng đăng nhập để tạo CV trực tuyến.")
+
+    user_id = auth_payload["sub"]
+    prof_res = await db.execute(select(CandidateProfile).where(CandidateProfile.user_id == user_id))
+    profile = prof_res.scalars().first()
+    if not profile:
+        profile = CandidateProfile(user_id=user_id, title=str(payload.get("title") or "Ứng viên"))
+        db.add(profile)
+        await db.flush()
+
+    full_name = str(payload.get("full_name") or "Ứng viên").strip()
+    skills = [str(s).strip() for s in (payload.get("hard_skills") or []) if str(s).strip()]
+    summary = str(payload.get("summary") or "").strip()
+    experience_text = str(payload.get("experience_text") or "").strip()
+    education_text = str(payload.get("education_text") or "").strip()
+
+    parsed_data = {
+        "full_name": full_name,
+        "email": payload.get("email") or "",
+        "phone": payload.get("phone") or "",
+        "address": payload.get("address") or "",
+        "summary": summary,
+        "years_of_experience": float(payload.get("years_of_experience") or 1),
+        "hard_skills": skills,
+        "soft_skills": [str(s).strip() for s in (payload.get("soft_skills") or []) if str(s).strip()],
+        "experience": [{"company_name": "Kinh nghiệm tổng hợp", "job_title": str(payload.get("title") or "Chuyên viên"), "is_current": True, "description": experience_text}] if experience_text else [],
+        "education": [{"institution": education_text, "degree": "Đại học / Cao đẳng"}] if education_text else [],
+        "certifications": [],
+        "languages": [],
+        "missing_fields": [],
+    }
+    raw_text = f"{full_name}\n{summary}\nSkills: {', '.join(skills)}\n{experience_text}\n{education_text}"
+    emb_vec = generate_embedding(raw_text, fast=True)
+
+    cv_obj = CV(
+        candidate_id=profile.id,
+        file_name=f"CV_Builder_{re.sub(r'[^a-zA-Z0-9]+', '_', full_name)}.pdf",
+        file_url="#online-builder",
+        file_size=len(raw_text.encode("utf-8")),
+        mime_type="application/pdf",
+        raw_text=raw_text,
+        is_primary=True,
+        extraction_status="completed",
+        content_validated=True,
+        parsed_data=parsed_data,
+        embedding=emb_vec,
+    )
+    await db.execute(update(CV).where(CV.candidate_id == profile.id).values(is_primary=False))
+    db.add(cv_obj)
+    await db.commit()
+    await db.refresh(cv_obj)
+    return _to_cv_response(cv_obj)
+
+
 @router.put("/{cv_id}/parsed-data", response_model=CVResponse)
 async def update_cv_parsed_data(
     cv_id: str,
@@ -306,6 +530,117 @@ async def update_cv_parsed_data(
     await db.commit()
     await db.refresh(cv)
     return _to_cv_response(cv)
+
+
+@router.get("/talent-pool")
+async def search_talent_pool(
+    q: Optional[str] = None,
+    limit: int = Query(24, ge=1, le=60),
+    db: AsyncSession = Depends(get_db),
+    auth_payload: Optional[dict] = Depends(get_current_user_payload),
+):
+    """Recruiter Talent Pool Search: proactively discover completed candidate CVs by skills/title."""
+    if auth_payload and auth_payload.get("role") not in ("recruiter", "admin"):
+        raise HTTPException(status_code=403, detail="Chỉ Nhà tuyển dụng mới có quyền tìm kiếm ứng viên.")
+
+    res = await db.execute(
+        select(CV)
+        .options(selectinload(CV.candidate_profile))
+        .where(CV.extraction_status == "completed")
+        .order_by(CV.created_at.desc())
+        .limit(120)
+    )
+    cvs = res.scalars().all()
+    q_low = (q or "").strip().lower()
+
+    results = []
+    for cv in cvs:
+        parsed = cv.parsed_data if isinstance(cv.parsed_data, dict) else {}
+        name = parsed.get("full_name") or "Ứng viên HireSense"
+        skills = parsed.get("hard_skills") or []
+        summary = parsed.get("summary") or ""
+        title = (cv.candidate_profile.title if cv.candidate_profile else None) or parsed.get("title") or "Ứng viên"
+        location = (cv.candidate_profile.location if cv.candidate_profile else None) or parsed.get("address") or "Việt Nam"
+        hay = f"{name} {title} {summary} {' '.join(skills)} {location}".lower()
+        if q_low and q_low not in hay:
+            continue
+        results.append(
+            {
+                "cv_id": cv.id,
+                "candidate_name": name,
+                "title": title,
+                "location": location,
+                "years_of_experience": parsed.get("years_of_experience") or (cv.candidate_profile.years_of_experience if cv.candidate_profile else 0),
+                "hard_skills": skills[:10],
+                "summary": summary[:280],
+                "created_at": cv.created_at,
+            }
+        )
+        if len(results) >= limit:
+            break
+    return results
+
+
+@router.post("/builder", response_model=CVResponse)
+async def create_cv_from_builder(
+    payload: Dict[str, Any] = Body(...),
+    db: AsyncSession = Depends(get_db),
+    auth_payload: Optional[dict] = Depends(get_current_user_payload),
+):
+    """Online CV Builder: save a structured ATS-ready CV directly without uploading a PDF/DOCX file."""
+    if not auth_payload or not auth_payload.get("sub"):
+        raise HTTPException(status_code=401, detail="Vui lòng đăng nhập để tạo CV trực tuyến.")
+
+    user_id = auth_payload["sub"]
+    prof_res = await db.execute(select(CandidateProfile).where(CandidateProfile.user_id == user_id))
+    profile = prof_res.scalars().first()
+    if not profile:
+        profile = CandidateProfile(user_id=user_id, title=str(payload.get("title") or "Ứng viên"))
+        db.add(profile)
+        await db.flush()
+
+    full_name = str(payload.get("full_name") or "Ứng viên").strip()
+    skills = [str(s).strip() for s in (payload.get("hard_skills") or []) if str(s).strip()]
+    summary = str(payload.get("summary") or "").strip()
+    experience_text = str(payload.get("experience_text") or "").strip()
+    education_text = str(payload.get("education_text") or "").strip()
+
+    parsed_data = {
+        "full_name": full_name,
+        "email": payload.get("email") or "",
+        "phone": payload.get("phone") or "",
+        "address": payload.get("address") or "",
+        "summary": summary,
+        "years_of_experience": float(payload.get("years_of_experience") or 1),
+        "hard_skills": skills,
+        "soft_skills": [str(s).strip() for s in (payload.get("soft_skills") or []) if str(s).strip()],
+        "experience": [{"company_name": "Kinh nghiệm tổng hợp", "job_title": str(payload.get("title") or "Chuyên viên"), "is_current": True, "description": experience_text}] if experience_text else [],
+        "education": [{"institution": education_text, "degree": "Đại học / Cao đẳng"}] if education_text else [],
+        "certifications": [],
+        "languages": [],
+        "missing_fields": [],
+    }
+    raw_text = f"{full_name}\n{summary}\nSkills: {', '.join(skills)}\n{experience_text}\n{education_text}"
+    emb_vec = generate_embedding(raw_text, fast=True)
+
+    cv_obj = CV(
+        candidate_id=profile.id,
+        file_name=f"CV_Builder_{re.sub(r'[^a-zA-Z0-9]+', '_', full_name)}.pdf",
+        file_url="#online-builder",
+        file_size=len(raw_text.encode("utf-8")),
+        mime_type="application/pdf",
+        raw_text=raw_text,
+        is_primary=True,
+        extraction_status="completed",
+        content_validated=True,
+        parsed_data=parsed_data,
+        embedding=emb_vec,
+    )
+    await db.execute(update(CV).where(CV.candidate_id == profile.id).values(is_primary=False))
+    db.add(cv_obj)
+    await db.commit()
+    await db.refresh(cv_obj)
+    return _to_cv_response(cv_obj)
 
 
 @router.post("/{cv_id}/ai-review", response_model=CVAIReviewResponse)

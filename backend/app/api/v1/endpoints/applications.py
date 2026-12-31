@@ -15,7 +15,7 @@ from app.core.audit import log_audit_event
 from app.core.database import get_db
 from app.core.email import send_interview_invitation_email
 from app.core.security import get_current_user_payload
-from app.models.entities import Application, ApplicationStatus, CV, CompanyMember, Job, JobSkill, MatchResult, User
+from app.models.entities import Application, ApplicationMessage, ApplicationStatus, CV, CompanyMember, Job, JobSkill, MatchResult, User
 from app.schemas.all_schemas import (
     ApplicationCreate,
     ApplicationResponse,
@@ -229,6 +229,89 @@ async def submit_application(
     return _build_application_response(app_record)
 
 
+
+@router.get("/{app_id}/messages")
+async def list_application_messages(
+    app_id: str,
+    db: AsyncSession = Depends(get_db),
+):
+    """Retrieve direct chat messages between Recruiter and Candidate for an application."""
+    res = await db.execute(
+        select(ApplicationMessage)
+        .where(ApplicationMessage.application_id == app_id)
+        .order_by(ApplicationMessage.created_at.asc())
+    )
+    msgs = res.scalars().all()
+    return [
+        {
+            "id": m.id,
+            "application_id": m.application_id,
+            "sender_id": m.sender_id,
+            "sender_name": m.sender_name,
+            "sender_role": m.sender_role,
+            "content": m.content,
+            "created_at": m.created_at,
+        }
+        for m in msgs
+    ]
+
+
+@router.post("/{app_id}/messages")
+async def send_application_message(
+    app_id: str,
+    payload: Dict[str, Any],
+    db: AsyncSession = Depends(get_db),
+    auth_payload: Optional[dict] = Depends(get_current_user_payload),
+):
+    """Send a direct message inside an application and notify the other party."""
+    content = str(payload.get("content") or "").strip()
+    if not content:
+        raise HTTPException(status_code=400, detail="Nội dung tin nhắn không được để trống.")
+
+    app_record = (await db.execute(
+        select(Application).options(selectinload(Application.job)).where(Application.id == app_id)
+    )).scalars().first()
+    if not app_record:
+        raise HTTPException(status_code=404, detail="Không tìm thấy đơn ứng tuyển.")
+
+    sender_id = auth_payload.get("sub") if auth_payload else None
+    sender_role = auth_payload.get("role") if auth_payload else "user"
+    sender_user = (await db.execute(select(User).where(User.id == sender_id))).scalars().first() if sender_id else None
+    sender_name = sender_user.full_name if sender_user else ("Nhà tuyển dụng" if sender_role == "recruiter" else "Ứng viên")
+
+    msg = ApplicationMessage(
+        application_id=app_id,
+        sender_id=sender_id,
+        sender_name=sender_name,
+        sender_role=sender_role,
+        content=content[:2000],
+    )
+    db.add(msg)
+
+    recipient_id = app_record.candidate_id if sender_role in ("recruiter", "admin") else (app_record.job.creator_id if app_record.job else None)
+    if recipient_id and recipient_id != sender_id:
+        await create_in_app_notification(
+            db,
+            user_id=recipient_id,
+            title=f"Tin nhắn mới từ {sender_name}",
+            message=content[:120],
+            type="application_update",
+            link="/user/applications" if sender_role in ("recruiter", "admin") else "/recruiter/applications",
+        )
+
+    await db.commit()
+    await db.refresh(msg)
+    return {
+        "id": msg.id,
+        "application_id": msg.application_id,
+        "sender_id": msg.sender_id,
+        "sender_name": msg.sender_name,
+        "sender_role": msg.sender_role,
+        "content": msg.content,
+        "created_at": msg.created_at,
+    }
+
+
 @router.delete("/{app_id}", response_model=GenericMessageResponse)
 async def withdraw_application(
     app_id: str,
@@ -304,6 +387,18 @@ async def update_application_status(
     if data.internal_notes is not None:
         app_record.internal_notes = data.internal_notes
 
+    # Human-in-the-loop (HITL) feedback: tune JobSkill.importance_weight based on HR decision
+    if data.status in (ApplicationStatus.SHORTLISTED, ApplicationStatus.OFFERED, ApplicationStatus.REJECTED) and app_record.match_result:
+        delta = 0.15 if data.status in (ApplicationStatus.SHORTLISTED, ApplicationStatus.OFFERED) else -0.05
+        matched_set = {str(s).lower().strip() for s in (app_record.match_result.matched_skills or [])}
+        if matched_set:
+            js_res = await db.execute(
+                select(JobSkill).options(selectinload(JobSkill.skill)).where(JobSkill.job_id == app_record.job_id)
+            )
+            for js in js_res.scalars().all():
+                if js.skill and (js.skill.name.lower() in matched_set or js.skill.normalized_name in matched_set):
+                    js.importance_weight = round(min(3.0, max(0.5, float(js.importance_weight or 1.0) + delta)), 2)
+
     status_text_map = {
         "reviewing": "đang được xem xét",
         "shortlisted": "đã được chọn vào danh sách phỏng vấn",
@@ -334,6 +429,89 @@ async def update_application_status(
     )
     await db.commit()
     return _build_application_response(app_record)
+
+
+
+@router.get("/{app_id}/messages")
+async def list_application_messages(
+    app_id: str,
+    db: AsyncSession = Depends(get_db),
+):
+    """Retrieve direct chat messages between Recruiter and Candidate for an application."""
+    res = await db.execute(
+        select(ApplicationMessage)
+        .where(ApplicationMessage.application_id == app_id)
+        .order_by(ApplicationMessage.created_at.asc())
+    )
+    msgs = res.scalars().all()
+    return [
+        {
+            "id": m.id,
+            "application_id": m.application_id,
+            "sender_id": m.sender_id,
+            "sender_name": m.sender_name,
+            "sender_role": m.sender_role,
+            "content": m.content,
+            "created_at": m.created_at,
+        }
+        for m in msgs
+    ]
+
+
+@router.post("/{app_id}/messages")
+async def send_application_message(
+    app_id: str,
+    payload: Dict[str, Any],
+    db: AsyncSession = Depends(get_db),
+    auth_payload: Optional[dict] = Depends(get_current_user_payload),
+):
+    """Send a direct message inside an application and notify the other party."""
+    content = str(payload.get("content") or "").strip()
+    if not content:
+        raise HTTPException(status_code=400, detail="Nội dung tin nhắn không được để trống.")
+
+    app_record = (await db.execute(
+        select(Application).options(selectinload(Application.job)).where(Application.id == app_id)
+    )).scalars().first()
+    if not app_record:
+        raise HTTPException(status_code=404, detail="Không tìm thấy đơn ứng tuyển.")
+
+    sender_id = auth_payload.get("sub") if auth_payload else None
+    sender_role = auth_payload.get("role") if auth_payload else "user"
+    sender_user = (await db.execute(select(User).where(User.id == sender_id))).scalars().first() if sender_id else None
+    sender_name = sender_user.full_name if sender_user else ("Nhà tuyển dụng" if sender_role == "recruiter" else "Ứng viên")
+
+    msg = ApplicationMessage(
+        application_id=app_id,
+        sender_id=sender_id,
+        sender_name=sender_name,
+        sender_role=sender_role,
+        content=content[:2000],
+    )
+    db.add(msg)
+
+    recipient_id = app_record.candidate_id if sender_role in ("recruiter", "admin") else (app_record.job.creator_id if app_record.job else None)
+    if recipient_id and recipient_id != sender_id:
+        await create_in_app_notification(
+            db,
+            user_id=recipient_id,
+            title=f"Tin nhắn mới từ {sender_name}",
+            message=content[:120],
+            type="application_update",
+            link="/user/applications" if sender_role in ("recruiter", "admin") else "/recruiter/applications",
+        )
+
+    await db.commit()
+    await db.refresh(msg)
+    return {
+        "id": msg.id,
+        "application_id": msg.application_id,
+        "sender_id": msg.sender_id,
+        "sender_name": msg.sender_name,
+        "sender_role": msg.sender_role,
+        "content": msg.content,
+        "created_at": msg.created_at,
+    }
 
 
 @router.put("/{app_id}/schedule-interview", response_model=GenericMessageResponse)
@@ -521,3 +699,85 @@ async def schedule_interview(
             pass
 
     return _build_application_response(app_record)
+
+
+@router.get("/{app_id}/messages")
+async def list_application_messages(
+    app_id: str,
+    db: AsyncSession = Depends(get_db),
+):
+    """Retrieve direct chat messages between Recruiter and Candidate for an application."""
+    res = await db.execute(
+        select(ApplicationMessage)
+        .where(ApplicationMessage.application_id == app_id)
+        .order_by(ApplicationMessage.created_at.asc())
+    )
+    msgs = res.scalars().all()
+    return [
+        {
+            "id": m.id,
+            "application_id": m.application_id,
+            "sender_id": m.sender_id,
+            "sender_name": m.sender_name,
+            "sender_role": m.sender_role,
+            "content": m.content,
+            "created_at": m.created_at,
+        }
+        for m in msgs
+    ]
+
+
+@router.post("/{app_id}/messages")
+async def send_application_message(
+    app_id: str,
+    payload: Dict[str, Any],
+    db: AsyncSession = Depends(get_db),
+    auth_payload: Optional[dict] = Depends(get_current_user_payload),
+):
+    """Send a direct message inside an application and notify the other party."""
+    content = str(payload.get("content") or "").strip()
+    if not content:
+        raise HTTPException(status_code=400, detail="Nội dung tin nhắn không được để trống.")
+
+    app_record = (await db.execute(
+        select(Application).options(selectinload(Application.job)).where(Application.id == app_id)
+    )).scalars().first()
+    if not app_record:
+        raise HTTPException(status_code=404, detail="Không tìm thấy đơn ứng tuyển.")
+
+    sender_id = auth_payload.get("sub") if auth_payload else None
+    sender_role = auth_payload.get("role") if auth_payload else "user"
+    sender_user = (await db.execute(select(User).where(User.id == sender_id))).scalars().first() if sender_id else None
+    sender_name = sender_user.full_name if sender_user else ("Nhà tuyển dụng" if sender_role == "recruiter" else "Ứng viên")
+
+    msg = ApplicationMessage(
+        application_id=app_id,
+        sender_id=sender_id,
+        sender_name=sender_name,
+        sender_role=sender_role,
+        content=content[:2000],
+    )
+    db.add(msg)
+
+    recipient_id = app_record.candidate_id if sender_role in ("recruiter", "admin") else (app_record.job.creator_id if app_record.job else None)
+    if recipient_id and recipient_id != sender_id:
+        await create_in_app_notification(
+            db,
+            user_id=recipient_id,
+            title=f"Tin nhắn mới từ {sender_name}",
+            message=content[:120],
+            type="application_update",
+            link="/user/applications" if sender_role in ("recruiter", "admin") else "/recruiter/applications",
+        )
+
+    await db.commit()
+    await db.refresh(msg)
+    return {
+        "id": msg.id,
+        "application_id": msg.application_id,
+        "sender_id": msg.sender_id,
+        "sender_name": msg.sender_name,
+        "sender_role": msg.sender_role,
+        "content": msg.content,
+        "created_at": msg.created_at,
+    }

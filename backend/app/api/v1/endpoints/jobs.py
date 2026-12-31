@@ -16,7 +16,7 @@ from app.core.audit import log_audit_event
 from app.core.database import get_db
 from app.core.scam_detector import analyze_job_scam_risk
 from app.core.security import get_current_user_payload
-from app.models.entities import Company, CompanyMember, Job, JobReport, JobSkill, JobStatus, MatchResult, SavedJob, Skill
+from app.models.entities import Company, CompanyMember, Job, JobAlert, JobReport, JobSkill, JobStatus, MatchResult, SavedJob, Skill
 from app.schemas.all_schemas import (
     GenericMessageResponse,
     JobAIDraftRequest,
@@ -300,7 +300,9 @@ async def semantic_search_jobs(
         text_sim = compute_cosine_similarity(q, f"{j.title} {j.description}")
         hay = f"{j.title} {j.description} {j.location}".lower()
         overlap = sum(1 for tok in q_tokens if tok in hay)
-        score = vec_sim * 0.55 + text_sim * 0.25 + min(0.20, overlap * 0.1)
+        # Stage 2 Reranker: combine dense vector similarity + exact title phrase boost + token coverage
+        title_boost = 0.20 if q.strip().lower() in j.title.lower() else 0.0
+        score = vec_sim * 0.50 + text_sim * 0.20 + min(0.15, overlap * 0.05) + title_boost
         scored.append((score, j))
 
     scored.sort(key=lambda pair: pair[0], reverse=True)
@@ -353,6 +355,72 @@ async def toggle_save_job(
     db.add(SavedJob(user_id=user_id, job_id=job_id))
     await db.commit()
     return {"saved": True, "job_id": job_id, "message": "Đã lưu việc làm vào danh sách yêu thích."}
+
+
+@router.get("/alerts")
+async def list_job_alerts(
+    db: AsyncSession = Depends(get_db),
+    auth_payload: Optional[dict] = Depends(get_current_user_payload),
+):
+    """List saved job alerts for the current authenticated user."""
+    if not auth_payload or not auth_payload.get("sub"):
+        return []
+    res = await db.execute(
+        select(JobAlert).where(JobAlert.user_id == auth_payload["sub"]).order_by(JobAlert.created_at.desc())
+    )
+    return [
+        {
+            "id": a.id,
+            "email": a.email,
+            "keywords": a.keywords,
+            "location": a.location,
+            "min_match_score": a.min_match_score,
+            "is_active": a.is_active,
+            "created_at": a.created_at,
+        }
+        for a in res.scalars().all()
+    ]
+
+
+@router.post("/alerts")
+async def create_job_alert(
+    payload: Dict[str, Any],
+    db: AsyncSession = Depends(get_db),
+    auth_payload: Optional[dict] = Depends(get_current_user_payload),
+):
+    """Subscribe to Job Alerts by keywords & location."""
+    if not auth_payload or not auth_payload.get("sub"):
+        raise HTTPException(status_code=401, detail="Vui lòng đăng nhập để đăng ký thông báo việc làm.")
+
+    keywords = str(payload.get("keywords") or "").strip()
+    if not keywords:
+        raise HTTPException(status_code=400, detail="Vui lòng nhập từ khóa công việc muốn theo dõi.")
+
+    from app.models.entities import User
+    user_obj = (await db.execute(select(User).where(User.id == auth_payload["sub"]))).scalars().first()
+    email = str(payload.get("email") or (user_obj.email if user_obj else "")).strip()
+    if not email:
+        raise HTTPException(status_code=400, detail="Vui lòng nhập email nhận thông báo.")
+
+    alert = JobAlert(
+        user_id=auth_payload["sub"],
+        email=email[:255],
+        keywords=keywords[:255],
+        location=str(payload.get("location") or "all")[:120],
+        min_match_score=int(payload.get("min_match_score") or 75),
+        is_active=True,
+    )
+    db.add(alert)
+    await db.commit()
+    await db.refresh(alert)
+    return {
+        "id": alert.id,
+        "email": alert.email,
+        "keywords": alert.keywords,
+        "location": alert.location,
+        "min_match_score": alert.min_match_score,
+        "message": f"Đã đăng ký nhận thông báo việc làm cho '{alert.keywords}'.",
+    }
 
 
 @router.get("/{job_id}", response_model=JobResponse)

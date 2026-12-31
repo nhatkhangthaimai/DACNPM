@@ -101,6 +101,24 @@ async def lifespan(app: FastAPI):
             await conn.run_sync(Base.metadata.create_all)
         print("[HireSense AI] Database tables verified successfully.")
 
+        # Ensure pgvector HNSW indexes exist when PostgreSQL pgvector is active
+        if "postgresql" in settings.DATABASE_URL and entities_mod.PGVECTOR_EXT_AVAILABLE:
+            from sqlalchemy import text
+            try:
+                async with engine.begin() as idx_conn:
+                    await idx_conn.execute(
+                        text("CREATE INDEX IF NOT EXISTS ix_jobs_embedding_hnsw ON jobs USING hnsw (embedding vector_cosine_ops);")
+                    )
+                    await idx_conn.execute(
+                        text("CREATE INDEX IF NOT EXISTS ix_cvs_embedding_hnsw ON cvs USING hnsw (embedding vector_cosine_ops);")
+                    )
+                print("[HireSense AI] pgvector HNSW indexes verified.")
+            except Exception as hnsw_err:
+                print(f"[HireSense AI] HNSW index notice: {hnsw_err}")
+
+        from app.core.task_queue import start_task_workers
+        start_task_workers(num_workers=2)
+
         # Seed initial base users
         await seed_initial_data()
 
@@ -151,6 +169,11 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         print(f"[HireSense AI] Notice: Could not connect to database on startup ({e}). API running in fallback/standalone mode.")
     yield
+    try:
+        from app.core.task_queue import stop_task_workers
+        await stop_task_workers()
+    except Exception:
+        pass
 
 
 app = FastAPI(
